@@ -1,0 +1,21 @@
+name: Bug
+description: Quelque chose ne marche pas ou s'affiche mal
+labels: [bug]
+body:
+  - type: textarea
+    id: quoi
+    attributes:
+      label: Que se passe-t-il ?
+      description: Ce que tu vois, et ce que tu attendais. Une capture d'écran aide beaucoup.
+    validations:
+      required: true
+  - type: input
+    id: ou
+    attributes:
+      label: Où ?
+      description: Carte ou onglet concerné, appareil (PC, mobile, tablette murale)
+  - type: input
+    id: version
+    attributes:
+      label: Version du panneau
+      description: Visible en bas de page (solar-panel vX.Y.Z)

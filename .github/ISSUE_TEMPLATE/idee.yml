@@ -1,0 +1,16 @@
+name: Idée / amélioration
+description: Une fonction à ajouter ou à changer
+labels: [amélioration]
+body:
+  - type: textarea
+    id: idee
+    attributes:
+      label: L'idée
+      description: Ce que tu voudrais voir ou pouvoir faire, et pourquoi.
+    validations:
+      required: true
+  - type: dropdown
+    id: priorite
+    attributes:
+      label: Priorité
+      options: [Normale, Haute, Quand tu as le temps]

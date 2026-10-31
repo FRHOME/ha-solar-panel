@@ -98,6 +98,8 @@ Le projet est amélioré régulièrement par un agent (Claude), selon une règle
 - **Affichage, calculs, alertes** : poussés directement sur `main`. HACS suit les commits de `main` et propose la mise à jour.
 - **Tout ce qui agit sur l'onduleur ou sur la configuration HA** : proposé en *pull request* (libellé `pilotage`) et publié seulement après validation.
 
+**Une idée ou un bug ?** Ouvre une [issue](https://github.com/FRHOME/ha-solar-panel/issues/new/choose) : l'agent traite en priorité celles du propriétaire du dépôt au passage suivant (le lundi), puis répond dans l'issue.
+
 Chaque version est décrite dans [CHANGELOG.md](CHANGELOG.md). Les consignes de l'agent sont dans [CLAUDE.md](CLAUDE.md).
 
 ## Développement
