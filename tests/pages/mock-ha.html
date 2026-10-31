@@ -1,0 +1,25 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0"><solar-panel id="p"></solar-panel>
+<script type="module">
+import { DemoHass } from '../../dist/solar-panel.js';
+// Faux HA basé sur la démo mais avec un préfixe "deye_" et un vrai flux hass
+const D = new DemoHass({ battery:false });
+const ren = (o) => { const st={}; for (const [k,v] of Object.entries(o)) st[k.replace('.inverter_','.deye_').replace(/^switch\.inverter$/,'switch.deye')]= {...v, entity_id:k}; return st; };
+const store = {};
+const calls=[];
+const mk = () => ({ states: ren(D.compute().states), themes:{darkMode:true}, user:{is_admin:true},
+  callWS: async (m) => { calls.push(m.type);
+    if (m.type==='frontend/get_system_data') return {value: store[m.key]??null};
+    if (m.type==='frontend/set_system_data') { store[m.key]=m.value; return null; }
+    if (m.entity_ids) m = {...m, entity_ids: m.entity_ids.map(x=>x.replace('.deye_','.inverter_'))};
+    if (m.statistic_ids) m = {...m, statistic_ids: m.statistic_ids.map(x=>x.replace('.deye_','.inverter_'))};
+    const r = await D.callWS(m);
+    if (m.type==='history/history_during_period' || m.type==='recorder/statistics_during_period') { const o={}; for (const [k,v] of Object.entries(r)) o[k.replace('.inverter_','.deye_')]=v; return o; }
+    if (m.type==='energy/get_prefs') return JSON.parse(JSON.stringify(r).replaceAll('.inverter_','.deye_'));
+    return r; },
+  callService: async (d,s,data) => { calls.push(`${d}.${s} ${JSON.stringify(data)}`); const id=[].concat(data.entity_id)[0].replace('.deye_','.inverter_').replace(/^switch\.deye$/,'switch.inverter'); await D.callService(d,s,{...data, entity_id:id}); el.hass = mk(); } });
+const el = document.getElementById('p');
+el.panel = { config: {} };
+el.hass = mk();
+setInterval(()=>{ el.hass = mk(); }, 3000);
+window.calls=calls; window.store=store;
+</script></body></html>

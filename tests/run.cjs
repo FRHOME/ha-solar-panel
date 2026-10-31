@@ -1,0 +1,120 @@
+/*
+ * Tests de bout en bout (Playwright / Chromium) :
+ *  1. démo autonome : rendu, batterie, historique, pilotage, popup de config
+ *  2. faux Home Assistant (préfixe « deye_ ») : détection auto, sauvegarde, appel de service
+ *  3. affichage mobile
+ * Les captures sont écrites dans tests/out/.
+ */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+
+const ROOT = path.join(__dirname, '..');
+const OUT = path.join(__dirname, 'out');
+fs.mkdirSync(OUT, { recursive: true });
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json' };
+const server = http.createServer((req, res) => {
+  const p = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]));
+  if (!p.startsWith(ROOT) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream' });
+  fs.createReadStream(p).pipe(res);
+});
+
+let failures = 0;
+const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if (!cond) failures++; };
+
+(async () => {
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch();
+  const watch = (page) => { const errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); }); return errs; };
+
+  /* 1. Démo */
+  {
+    const page = await browser.newPage({ viewport: { width: 1500, height: 1100 }, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
+    const errs = watch(page);
+    await page.goto(`${base}/tests/pages/demo.html`);
+    await page.waitForTimeout(2500);
+    const sp = page.locator('solar-panel');
+    check(await sp.locator('#card-flow svg').count() === 1, 'démo : carte flux rendue');
+    check(!/—/.test(await sp.locator('#v-pv').textContent()), 'démo : puissance PV affichée');
+    check(await sp.locator('#dayChart path').count() > 3, 'démo : courbe du jour tracée');
+    check(await sp.locator('#card-battery').evaluate((e) => e.style.display === 'none'), 'démo sans batterie : carte batterie masquée');
+    await page.screenshot({ path: path.join(OUT, 'demo-desktop.png'), fullPage: true });
+    await sp.locator('input[data-act="demo-batt"]').check();
+    await page.waitForTimeout(1500);
+    check(await sp.locator('#card-battery').evaluate((e) => e.style.display !== 'none'), 'démo avec batterie : carte batterie visible');
+    check(await sp.locator('#n-batt').count() === 1, 'démo avec batterie : nœud batterie dans le flux');
+    for (const p of ['day', 'week', 'month', 'year']) {
+      await sp.locator(`button[data-act="hp"][data-p="${p}"]`).click();
+      await page.waitForTimeout(700);
+      check(await sp.locator('#histWrap svg path, #histWrap svg rect').count() > 2, `historique « ${p} » rendu`);
+    }
+    await sp.locator('button[data-act="ctab"][data-t="tou"]').click();
+    await page.waitForTimeout(300);
+    check(await sp.locator('.tou-tl div').count() >= 6, 'pilotage : frise des 6 plages horaires');
+    const soc = sp.locator('.tou-table input[type=number]').nth(1);
+    await soc.fill('55'); await soc.press('Tab');
+    await page.waitForTimeout(1800);
+    check(await page.evaluate(() => document.querySelector('solar-panel')._demoHass.ctl['number.inverter_program_1_soc'].state) === '55', 'pilotage : SoC de la plage 1 modifié');
+    await sp.locator('button[data-act="settings"]').click();
+    for (const t of ['general', 'install', 'battery', 'sensors', 'energy', 'forecast', 'controls', 'loads', 'display', 'backup']) {
+      await sp.locator(`button[data-sa="tab"][data-t="${t}"]`).click();
+      await page.waitForTimeout(120);
+      check((await sp.locator('.dlg-main').innerHTML()).length > 200, `config : onglet « ${t} »`);
+    }
+    await sp.locator('button[data-sa="tab"][data-t="install"]').click();
+    await page.screenshot({ path: path.join(OUT, 'settings-install.png') });
+    await sp.locator('button[data-sa="save"]').click();
+    await page.waitForTimeout(1500);
+    check(await sp.locator('.overlay').count() === 0, 'config : enregistrement et fermeture');
+    check(errs.length === 0, `démo : aucune erreur JS${errs.length ? ` (${errs.join(' | ')})` : ''}`);
+    await page.close();
+  }
+
+  /* 2. Faux Home Assistant */
+  {
+    const page = await browser.newPage({ viewport: { width: 1500, height: 1000 }, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
+    const errs = watch(page);
+    await page.goto(`${base}/tests/pages/mock-ha.html`);
+    await page.waitForTimeout(2000);
+    const sp = page.locator('solar-panel');
+    check(await sp.locator('#onboard').count() === 1, 'HA : écran d’accueil sans configuration');
+    await sp.locator('button[data-tab="sensors"]').click();
+    await sp.locator('button[data-sa="detect"]').click();
+    await page.waitForTimeout(200);
+    const msg = await sp.locator('#sMsg').textContent();
+    check(/\d{2,} capteurs et \d{2,} commandes/.test(msg), `HA : détection auto (${msg})`);
+    await sp.locator('button[data-sa="save"]').click();
+    await page.waitForTimeout(3000);
+    const st = await page.evaluate(() => ({ prefix: window.store.solar_panel_config?.detect?.prefix }));
+    check(st.prefix === 'deye_', 'HA : config enregistrée (frontend/set_system_data)');
+    check(await sp.locator('#onboard').count() === 0, 'HA : écran d’accueil masqué après config');
+    await sp.locator('#card-controls .tog').first().click();
+    await page.waitForTimeout(800);
+    const calls = await page.evaluate(() => window.calls.filter((c) => c.startsWith('homeassistant.')));
+    check(calls.length === 1 && calls[0].includes('switch.deye_'), `HA : appel de service (${calls[0] || 'aucun'})`);
+    await page.screenshot({ path: path.join(OUT, 'mock-ha.png'), fullPage: true });
+    check(errs.length === 0, `HA : aucune erreur JS${errs.length ? ` (${errs.join(' | ')})` : ''}`);
+    await page.close();
+  }
+
+  /* 3. Mobile */
+  {
+    const page = await browser.newPage({ viewport: { width: 420, height: 900 }, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
+    const errs = watch(page);
+    await page.goto(`${base}/tests/pages/demo.html`);
+    await page.waitForTimeout(2500);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    check(!overflow, 'mobile : pas de débordement horizontal');
+    await page.screenshot({ path: path.join(OUT, 'demo-mobile.png'), fullPage: true });
+    check(errs.length === 0, 'mobile : aucune erreur JS');
+    await page.close();
+  }
+
+  await browser.close();
+  server.close();
+  console.log(failures ? `\n${failures} échec(s)` : '\nTous les tests passent');
+  process.exit(failures ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

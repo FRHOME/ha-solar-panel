@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>solar-panel — démo</title><style>html,body{margin:0;background:#121211}</style></head>
+<body><solar-panel id="p"></solar-panel>
+<script type="module">
+import '../../dist/solar-panel.js';
+const el = document.getElementById('p');
+el.panel = { config: {} };
+const upd = () => { el.narrow = innerWidth < 870; };
+addEventListener('resize', upd); upd();
+</script></body></html>
