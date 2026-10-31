@@ -23,7 +23,7 @@ panel_custom:
 
 ### Installer les mises à jour toute seules
 
-HACS crée une entité de mise à jour pour le dépôt (vérifie son nom exact dans Paramètres → Entités, en cherchant `solar panel`).
+Le dépôt n'utilise pas de releases : HACS suit directement les commits de `main`. HACS crée une entité de mise à jour pour le dépôt (vérifie son nom exact dans Paramètres → Entités, en cherchant `solar panel`).
 Cette automatisation l'installe chaque nuit :
 
 ```yaml
@@ -95,7 +95,7 @@ la tension à froid (max 500 V) et le courant (max 32 A par MPPT).
 
 Le projet est amélioré régulièrement par un agent (Claude), selon une règle mixte :
 
-- **Affichage, calculs, alertes** : publiés directement (tag, puis release, puis HACS).
+- **Affichage, calculs, alertes** : poussés directement sur `main`. HACS suit les commits de `main` et propose la mise à jour.
 - **Tout ce qui agit sur l'onduleur ou sur la configuration HA** : proposé en *pull request* (libellé `pilotage`) et publié seulement après validation.
 
 Chaque version est décrite dans [CHANGELOG.md](CHANGELOG.md). Les consignes de l'agent sont dans [CLAUDE.md](CLAUDE.md).

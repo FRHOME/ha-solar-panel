@@ -1,6 +1,6 @@
 # Journal des modifications
 
-Format : une section par version (`## x.y.z — AAAA-MM-JJ`). Les notes de release GitHub sont extraites d'ici.
+Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
 ## 2.0.0 — 2026-11-01
 

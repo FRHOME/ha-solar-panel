@@ -42,14 +42,16 @@ L'interface est en **français**. Les commits, le CHANGELOG et les PR sont aussi
 Classer chaque changement :
 
 **A. Affichage / calcul / alertes / démo / docs / tests**, sans effet sur l'onduleur ni sur la configuration HA.
-→ Commit sur `main`, version patch ou mineure (`npm run bump`), section dans `CHANGELOG.md`, puis tag `vX.Y.Z` poussé.
-Le workflow Release publie `dist/solar-panel.js`, HACS le propose et l'automatisation de Lucas l'installe.
+→ Commit sur `main` avec la version incrémentée (`npm run bump`, patch ou mineure) et une section dans `CHANGELOG.md`.
+HACS suit les commits de `main` (le dépôt n'a pas de release) : il propose la mise à jour, puis l'automatisation de Lucas l'installe.
+Ne pas créer de tag ni de release : ce n'est pas autorisé pour l'agent, et une release ferait passer HACS en mode « releases ».
 
 **B. Tout ce qui peut agir sur l'onduleur ou sur la configuration de HA** :
 `_applyCtl`, `_touHTML`, `_ctlRow`, le catalogue `CONTROLS` / `CONTROL_DOMAINS` / `CONTROL_SECTIONS`, `callService`,
 `energy/save_prefs` (`pushToEnergy`), le stockage de config, ou toute nouvelle commande.
-→ Branche `agent/<sujet>` et **pull request** (libellé `pilotage`), sans tag ni release.
-Lucas valide et fusionne. Ensuite seulement, une version est publiée.
+→ Branche `agent/<sujet>` (version incrémentée et CHANGELOG inclus), puis **pull request** créée avec `gh pr create`
+(libellé `pilotage`, description qui explique l'effet sur l'onduleur et comment le vérifier). Ne rien pousser sur `main`.
+Quand Lucas fusionne, HACS propose la mise à jour.
 
 En cas de doute, appliquer B.
 
