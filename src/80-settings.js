@@ -280,6 +280,8 @@ Object.assign(SolarPanel.prototype, {
       ${this._f('Sensible', `custom_controls.${k}.danger`, 'bool')}
       <button class="btn" data-sa="list-del" data-list="custom_controls" data-i="${k}">✕</button></div>`).join('');
     return this._fs('Détection automatique', this._detectBar()) +
+      this._fs('Verrouillage', this._f('Pilotage verrouillé (lecture seule : aucune commande envoyée à l’onduleur)', 'display.controls_locked', 'bool'),
+        'Activé par défaut. Ne déverrouille qu’après avoir vérifié, onduleur en service, que les valeurs lues par le panneau correspondent à l’écran de l’onduleur : le SG06LP1 n’est pas encore confirmé par ha-solarman, et une écriture dans un mauvais registre peut dérégler l’onduleur.') +
       this._fs('Comportement', `<div class="grid2">${this._f('Demander confirmation pour les réglages sensibles', 'display.confirm_controls', 'bool')}${this._f('Afficher les commandes installateur (protections réseau)', 'display.show_advanced_controls', 'bool')}</div>`) +
       secs + this._fs('Commandes personnalisées', custom + `<button class="btn" data-sa="list-add" data-list="custom_controls">+ Ajouter une commande</button>`, 'N’importe quelle entité select / number / switch / input_* / time / button / script. Le type de widget est déduit du domaine.');
   },

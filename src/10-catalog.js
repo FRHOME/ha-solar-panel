@@ -226,6 +226,7 @@ const DEFAULT_CONFIG = {
     history_period: 'week',
     show_advanced_controls: false,
     confirm_controls: true,
+    controls_locked: true,          // pilotage en lecture seule tant que les lectures ne sont pas vérifiées
   },
 };
 
