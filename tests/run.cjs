@@ -94,10 +94,17 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     const st = await page.evaluate(() => ({ prefix: window.store.solar_panel_config?.detect?.prefix }));
     check(st.prefix === 'deye_', 'HA : config enregistrée (frontend/set_system_data)');
     check(await sp.locator('#onboard').count() === 0, 'HA : écran d’accueil masqué après config');
+    check(await sp.locator('#ctl-locked').count() === 1, 'HA : pilotage verrouillé par défaut');
+    check(await sp.locator('#card-controls .tog').first().isDisabled(), 'HA : commandes désactivées quand verrouillé');
+    await sp.locator('#card-controls button[data-tab="controls"]').click();
+    await sp.locator('input[data-path="display.controls_locked"]').uncheck();
+    await sp.locator('button[data-sa="save"]').click();
+    await page.waitForTimeout(2500);
+    check(await sp.locator('#ctl-locked').count() === 0, 'HA : pilotage déverrouillé depuis la configuration');
     await sp.locator('#card-controls .tog').first().click();
     await page.waitForTimeout(800);
     const calls = await page.evaluate(() => window.calls.filter((c) => c.startsWith('homeassistant.')));
-    check(calls.length === 1 && calls[0].includes('switch.deye_'), `HA : appel de service (${calls[0] || 'aucun'})`);
+    check(calls.length === 1 && calls[0].includes('switch.deye_'), `HA : appel de service après déverrouillage (${calls[0] || 'aucun'})`);
     await page.screenshot({ path: path.join(OUT, 'mock-ha.png'), fullPage: true });
     check(errs.length === 0, `HA : aucune erreur JS${errs.length ? ` (${errs.join(' | ')})` : ''}`);
     await page.close();

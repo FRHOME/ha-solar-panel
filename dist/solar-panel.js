@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -369,6 +369,7 @@ const DEFAULT_CONFIG = {
     history_period: 'week',
     show_advanced_controls: false,
     confirm_controls: true,
+    controls_locked: true,          // pilotage en lecture seule tant que les lectures ne sont pas vérifiées
   },
 };
 
@@ -1946,6 +1947,7 @@ class SolarPanel extends HTMLElement {
       { name: 'Chauffe-eau Airbnb RDC', icon: 'heater', power_entity: 'sensor.chauffe_eau_rdc_power', state_entity: 'switch.chauffe_eau_rdc', energy_entity: 'sensor.chauffe_eau_rdc_energy', power_w: 1200, note: 'Programmé 12:30 – 14:30' },
     ];
     c.sign = clone(DEFAULT_CONFIG.sign);
+    c.display = { ...c.display, controls_locked: false };
     c.battery.mode = 'auto';
     c.forecast = { ...c.forecast, source: 'energy', now_entity: '', remaining_entity: '', today_entity: '', tomorrow_entity: '' };
     c.energy.source = 'energy';
@@ -2500,7 +2502,8 @@ class SolarPanel extends HTMLElement {
     const el = this.$('#cb-controls');
     const secs = this._ctlDefs(s);
     const hs = this.model.hass.states;
-    const sig = JSON.stringify([secs.map((x) => [x.key, x.list.map((d) => [d.id, hs[d.id]?.state, this._pending.has(d.id)])]), this.ui.ctlTab, el.clientWidth > 600]);
+    const locked = !!this.model.cfg.display.controls_locked;
+    const sig = JSON.stringify([secs.map((x) => [x.key, x.list.map((d) => [d.id, hs[d.id]?.state, this._pending.has(d.id)])]), this.ui.ctlTab, el.clientWidth > 600, locked]);
     const active = this.shadowRoot.activeElement;
     if (sig === this._sig.ctl) return;
     if (active && el.contains(active) && ['SELECT', 'INPUT'].includes(active.tagName)) return;
@@ -2514,7 +2517,10 @@ class SolarPanel extends HTMLElement {
     let body = '';
     if (cur.key === 'tou') body = this._touHTML(cur.list);
     else body = cur.list.map((d) => this._ctlRow(d)).join('');
-    el.innerHTML = `<div class="card-head"><h2>Pilotage onduleur</h2>${!s.hasBattery ? '<span class="muted small">Sections batterie masquées (pas de batterie)</span>' : ''}</div>
+    el.innerHTML = `<div class="card-head"><h2>Pilotage onduleur</h2>${locked ? '<span class="badge danger">🔒 lecture seule</span>' : ''}${!s.hasBattery ? '<span class="muted small">Sections batterie masquées (pas de batterie)</span>' : ''}</div>
+      ${locked ? `<div class="hint" id="ctl-locked" style="margin:0 0 10px">Le pilotage est <b>verrouillé</b> : les réglages de l'onduleur sont affichés, mais aucune commande n'est envoyée.
+        Avant de le déverrouiller, vérifie que les valeurs lues correspondent à l'écran de l'onduleur (le SG06LP1 n'est pas encore confirmé par ha-solarman, une écriture dans un mauvais registre peut dérégler l'onduleur).
+        <div style="margin-top:8px"><button class="btn" data-act="settings" data-tab="controls">Déverrouiller dans la configuration</button></div></div>` : ''}
       <div class="tabs" role="tablist">${secs.map((x) => `<button role="tab" class="${x.key === cur.key ? 'on' : ''}" data-act="ctab" data-t="${x.key}">${esc(x.label)}</button>`).join('')}</div>
       <div>${body}</div>`;
   }
@@ -2523,7 +2529,7 @@ class SolarPanel extends HTMLElement {
     const na = !st || BAD_STATES.has(st.state);
     const pend = this._pending.has(d.id);
     const a = st?.attributes || {};
-    const dis = na || pend ? 'disabled' : '';
+    const dis = na || pend || this.model.cfg.display.controls_locked ? 'disabled' : '';
     const data = `data-act="ctl" data-id="${esc(d.id)}" data-type="${d.type}" data-key="${esc(d.key)}"`;
     let w = '';
     if (d.type === 'select') w = `<select ${data} ${dis}>${(a.options || []).map((o) => `<option ${o === st?.state ? 'selected' : ''}>${esc(o)}</option>`).join('')}${st && !(a.options || []).includes(st.state) ? `<option selected>${esc(st.state)}</option>` : ''}</select>`;
@@ -2559,7 +2565,7 @@ class SolarPanel extends HTMLElement {
     }
     const cell = (d, kind) => {
       if (!d) return '<td class="muted">—</td>';
-      const st = hs[d.id], a = st?.attributes || {}, dis = !st || this._pending.has(d.id) ? 'disabled' : '';
+      const st = hs[d.id], a = st?.attributes || {}, dis = !st || this._pending.has(d.id) || this.model.cfg.display.controls_locked ? 'disabled' : '';
       const data = `data-act="ctl" data-id="${esc(d.id)}" data-type="${d.type}" data-key="${esc(d.key)}"`;
       if (kind === 'time') return `<td><input type="time" ${data} value="${esc((st?.state || '').slice(0, 5))}" ${dis}></td>`;
       if (kind === 'select') return `<td><select ${data} ${dis}>${(a.options || []).map((o) => `<option ${o === st?.state ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></td>`;
@@ -2573,6 +2579,7 @@ class SolarPanel extends HTMLElement {
       <tbody>${progs.map((x) => `<tr><td><b>P${x.p}</b></td>${cell(x.g('time'), 'time')}${cell(x.g('power'), 'number')}${cell(x.g('soc'), 'number')}${cell(x.g('charging'), 'select')}${lead ? cell(x.g('voltage'), 'number') : ''}</tr>`).join('')}</tbody></table>`;
   }
   async _applyCtl(elm) {
+    if (this.model.cfg.display.controls_locked) { this.toast('Pilotage verrouillé : déverrouille-le dans ⚙ → Pilotage.', true); return; }
     const id = elm.dataset.id, type = elm.dataset.type, key = elm.dataset.key;
     const def = CTL[key] || { label: entityName(this.model.hass, id), danger: (this.model.cfg.custom_controls || []).find((x) => x.entity === id)?.danger };
     let value;
@@ -2998,6 +3005,8 @@ Object.assign(SolarPanel.prototype, {
       ${this._f('Sensible', `custom_controls.${k}.danger`, 'bool')}
       <button class="btn" data-sa="list-del" data-list="custom_controls" data-i="${k}">✕</button></div>`).join('');
     return this._fs('Détection automatique', this._detectBar()) +
+      this._fs('Verrouillage', this._f('Pilotage verrouillé (lecture seule : aucune commande envoyée à l’onduleur)', 'display.controls_locked', 'bool'),
+        'Activé par défaut. Ne déverrouille qu’après avoir vérifié, onduleur en service, que les valeurs lues par le panneau correspondent à l’écran de l’onduleur : le SG06LP1 n’est pas encore confirmé par ha-solarman, et une écriture dans un mauvais registre peut dérégler l’onduleur.') +
       this._fs('Comportement', `<div class="grid2">${this._f('Demander confirmation pour les réglages sensibles', 'display.confirm_controls', 'bool')}${this._f('Afficher les commandes installateur (protections réseau)', 'display.show_advanced_controls', 'bool')}</div>`) +
       secs + this._fs('Commandes personnalisées', custom + `<button class="btn" data-sa="list-add" data-list="custom_controls">+ Ajouter une commande</button>`, 'N’importe quelle entité select / number / switch / input_* / time / button / script. Le type de widget est déduit du domaine.');
   },

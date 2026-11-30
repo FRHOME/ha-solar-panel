@@ -2,6 +2,10 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 2.2.0 — 2026-11-30
+
+- **Verrouillage du pilotage** (activé par défaut) : les réglages de l'onduleur restent affichés, mais aucune commande n'est envoyée tant qu'il n'est pas déverrouillé dans ⚙ → Pilotage. Protection tant que la compatibilité ha-solarman du SG06LP1 n'est pas vérifiée. Sans effet dans la démo.
+
 ## 2.1.0 — 2026-11-30
 
 Passage au **Deye SUN-8K-SG06LP1-EU-BM3**.
