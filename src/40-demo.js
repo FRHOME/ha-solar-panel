@@ -1,5 +1,5 @@
 /* ======================================================================
- * Démo : un faux objet « hass » qui imite un Deye SG05LP1 remonté par
+ * Démo : un faux objet « hass » qui imite un Deye SG06LP1 (3 MPPT) remonté par
  * ha-solarman (préfixe « inverter_ »). Le panneau utilise exactement le
  * même code que pour un vrai Home Assistant : états, services, historique,
  * statistiques recorder, préférences Énergie, prévision.
@@ -116,6 +116,8 @@ class DemoHass {
     this.cache = new Map();
     this.userData = {};
     try { this.userData = JSON.parse(localStorage.getItem('solar-panel-demo') || '{}'); } catch (e) { /* stockage indisponible */ }
+    this.strings = [{ mppt: 2, panels: 6 }, { mppt: 3, panels: 6 }];
+    this._mc = new WeakMap();
     this.ctl = this.defaultControls();
     this.prefs = this.defaultPrefs();
     this.compute();
@@ -237,22 +239,24 @@ class DemoHass {
     const put = (id, state, unit, extra = {}) => { st[id] = { entity_id: id, state: String(state), attributes: { unit_of_measurement: unit, friendly_name: extra.name || id.split('.')[1].replace(/_/g, ' '), ...extra } }; };
     const r1 = (v, d = 1) => Math.round(v * 10 ** d) / 10 ** d;
     const jit = (Math.sin(Date.now() / 1700) + Math.sin(Date.now() / 2900)) * 0.006;
-    let pv = A.pv[i] * (1 + jit), pv1 = A.pv1[i] * (1 + jit), pv2 = A.pv2[i] * (1 + jit);
+    let pv = A.pv[i] * (1 + jit);
+    const MP = this.mpptArrays(A);
     const load = A.load[i];
     let batt = A.batt[i], grid = A.grid[i];
     if (this.battery) batt -= pv - A.pv[i]; else grid -= pv - A.pv[i];
     const soc = A.soc[i];
-    const vStr = (w) => (w > 15 ? 236 + 18 * Math.sqrt(w / 3000) + 1.5 * Math.sin(Date.now() / 3100) : 8 * Math.random());
-    const v1 = vStr(pv1), v2 = vStr(pv2);
     const bv = this.battery ? 49.6 + soc * 0.045 : 0.3;
     const amb = 11 + 4 * Math.sin((Math.PI * (this.minute - 480)) / 720);
     put(`sensor.${P}pv_power`, Math.round(pv), 'W', { device_class: 'power', state_class: 'measurement' });
-    put(`sensor.${P}pv1_power`, Math.round(pv1), 'W'); put(`sensor.${P}pv2_power`, Math.round(pv2), 'W');
-    put(`sensor.${P}pv3_power`, 0, 'W'); put(`sensor.${P}pv4_power`, 0, 'W');
-    put(`sensor.${P}pv1_voltage`, r1(v1), 'V'); put(`sensor.${P}pv2_voltage`, r1(v2), 'V');
-    put(`sensor.${P}pv3_voltage`, 0, 'V'); put(`sensor.${P}pv4_voltage`, 0, 'V');
-    put(`sensor.${P}pv1_current`, r1(pv1 / Math.max(v1, 1)), 'A'); put(`sensor.${P}pv2_current`, r1(pv2 / Math.max(v2, 1)), 'A');
-    put(`sensor.${P}pv3_current`, 0, 'A'); put(`sensor.${P}pv4_current`, 0, 'A');
+    for (let m = 1; m <= 4; m++) {
+      const w = MP[m][i] * (1 + jit);
+      const strs = this.strings.filter((s) => s.mppt === m);
+      const n = strs[0]?.panels || 0;
+      const v = w > 15 && n ? n * (39.3 + 3 * Math.sqrt(w / (n * 500 * strs.length))) + 1.5 * Math.sin(Date.now() / 3100 + m) : 6 * Math.random();
+      put(`sensor.${P}pv${m}_power`, Math.round(w), 'W');
+      put(`sensor.${P}pv${m}_voltage`, r1(v), 'V');
+      put(`sensor.${P}pv${m}_current`, r1(w / Math.max(v, 1)), 'A');
+    }
     put(`sensor.${P}grid_power`, Math.round(grid), 'W'); put(`sensor.${P}external_power`, Math.round(grid), 'W');
     put(`sensor.${P}grid_voltage`, r1(231 + 3 * Math.sin(Date.now() / 5000) - grid / 2500), 'V');
     put(`sensor.${P}grid_l1_current`, r1(Math.abs(grid) / 231), 'A');
@@ -314,6 +318,22 @@ class DemoHass {
     };
     return this.hass;
   }
+  /* Répartition des strings sur les MPPT, reprise de la config d'installation */
+  setStrings(I) {
+    const cnt = (k) => (I.layout || []).filter((v) => v === k).length;
+    const list = (I.strings || []).map((s, k) => ({ mppt: clamp(+s.mppt || 1, 1, 4), panels: cnt(k) })).filter((s) => s.panels > 0);
+    if (list.length) this.strings = list;
+    this._mc = new WeakMap();
+  }
+  // Puissance par MPPT (W) sur la journée : la simulation produit deux moitiés de champ (pv1, pv2 ombrée l'après-midi)
+  mpptArrays(A) {
+    if (this._mc.has(A)) return this._mc.get(A);
+    const tot = this.strings.reduce((a, s) => a + s.panels, 0) || 1;
+    const out = { 1: new Array(N).fill(0), 2: new Array(N).fill(0), 3: new Array(N).fill(0), 4: new Array(N).fill(0) };
+    for (let i = 0; i < N; i++) this.strings.forEach((s, k) => { out[s.mppt][i] += (k % 2 ? A.pv2[i] : A.pv1[i]) * ((2 * s.panels) / tot); });
+    this._mc.set(A, out);
+    return out;
+  }
   setMinute(m) { this.minute = m; this.compute(); this.onChange?.(); }
   setBattery(b) {
     this.battery = !!b;
@@ -347,7 +367,7 @@ class DemoHass {
         const f = {
           [`sensor.${P}pv_power`]: A.pv, [`sensor.${P}load_power`]: A.load, [`sensor.${P}grid_power`]: A.grid, [`sensor.${P}external_power`]: A.grid,
           [`sensor.${P}battery_power`]: this.battery ? A.batt : null, [`sensor.${P}battery`]: this.battery ? A.soc : null,
-          [`sensor.${P}pv1_power`]: A.pv1, [`sensor.${P}pv2_power`]: A.pv2,
+          ...Object.fromEntries([1, 2, 3, 4].map((m) => [`sensor.${P}pv${m}_power`, this.mpptArrays(A)[m]])),
         };
         const out = {};
         for (const id of m.entity_ids || []) {

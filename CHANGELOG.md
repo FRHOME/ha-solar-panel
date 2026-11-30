@@ -2,6 +2,17 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 2.1.0 — 2026-11-30
+
+Passage au **Deye SUN-8K-SG06LP1-EU-BM3**.
+
+- Valeurs par défaut de la fiche SG06LP1-EU-BM3 : 3 MPPT, 12,8 kW PV en entrée (16 kW raccordables), 500 V max, plage MPPT 150–425 V, démarrage 125 V, batterie 40–60 V / 185 A.
+- Limites **par MPPT** (courant max et nombre de strings : 36 / 18 / 18 A, 2 + 1 + 1 strings), réglables dans Installation et utilisées par les contrôles de compatibilité.
+- Strings par défaut sur les MPPT 2 et 3 (un string chacun, suivi séparé, MPPT 1 libre pour une extension).
+- Carte « Champ PV » et courbe « Par MPPT » : les MPPT sans panneau ni production sont masqués.
+- Démo : la production est répartie sur les MPPT configurés.
+- Documentation : avertissement sur la compatibilité ha-solarman du SG06LP1 (non confirmée à ce jour).
+
 ## 2.0.0 — 2026-11-01
 
 Première version publiée.

@@ -42,7 +42,7 @@ function dayChartSVG({ w, S, fc, minute, tg, mppts, sun }) {
   const exp = (S.grid || []).map((v) => (ok(v) ? Math.max(0, -v) : null));
   const vis = [];
   if (tg.pv && !tg.strings) vis.push(...S.pv.filter(ok));
-  if (tg.strings) for (const a of S.strings || []) vis.push(...a.filter(ok));
+  if (tg.strings) (S.strings || []).forEach((a, k) => { if (mppts[k]?.panels !== 0) vis.push(...a.filter(ok)); });
   if (tg.load) vis.push(...S.load.filter(ok));
   if (tg.forecast) vis.push(...fc.map((p) => p.w));
   if (tg.import) vis.push(...imp.filter(ok));
@@ -58,7 +58,7 @@ function dayChartSVG({ w, S, fc, minute, tg, mppts, sun }) {
   const fcPath = fc.length ? 'M' + fc.map((p) => `${x(p.m).toFixed(1)},${y(p.w).toFixed(1)}`).join('L') : '';
   const parts = [];
   if (tg.pv && !tg.strings) parts.push(`<path d="${areaOf(S.pv, x, y)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y)}" fill="none" stroke="var(--solar)" stroke-width="2" stroke-linejoin="round"/>`);
-  if (tg.strings) (S.strings || []).forEach((a, k) => parts.push(`<path d="${pathOf(a, x, y)}" fill="none" stroke="${mppts[k]?.color || 'var(--solar)'}" stroke-width="2" stroke-linejoin="round"/>`));
+  if (tg.strings) (S.strings || []).forEach((a, k) => mppts[k]?.panels !== 0 && parts.push(`<path d="${pathOf(a, x, y)}" fill="none" stroke="${mppts[k]?.color || 'var(--solar)'}" stroke-width="2" stroke-linejoin="round"/>`));
   if (tg.forecast && fcPath) parts.push(`<path d="${fcPath}" fill="none" stroke="var(--solar)" stroke-width="1.6" stroke-dasharray="5 4" opacity=".9"/>`);
   if (tg.import) parts.push(`<path d="${pathOf(imp, x, y)}" fill="none" stroke="var(--gridc)" stroke-width="2"/>`);
   if (tg.export) parts.push(`<path d="${pathOf(exp, x, y)}" fill="none" stroke="var(--gridc)" stroke-width="2" stroke-dasharray="2 3"/>`);

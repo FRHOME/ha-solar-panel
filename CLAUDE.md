@@ -1,8 +1,14 @@
 # ha-solar-panel — consignes pour Claude
 
 Panneau `panel_custom` Home Assistant (un seul module ES, sans dépendance) pour suivre et piloter
-une installation PV de Lucas : Deye SUN-8K-SG05LP1-EU-AM2-P, 12 × 500 Wc (4 × 3, paysage, 2 strings de 6),
-remonté via ha-solarman (profil `deye_hybrid`). Pas encore de batterie (le panneau doit s'adapter).
+une installation PV de Lucas : Deye **SUN-8K-SG06LP1-EU-BM3** (3 MPPT : 2 + 1 + 1 strings, 36 / 18 / 18 A),
+12 × 500 Wc (4 × 3, paysage, 2 strings de 6, par défaut sur les MPPT 2 et 3), remonté a priori via ha-solarman
+(profil `deye_hybrid`). Pas encore de batterie (le panneau doit s'adapter).
+
+**Attention SG06LP1** : ha-solarman ne liste pas encore ce modèle parmi les appareils confirmés, et aucune carte
+de registres complète et vérifiée n'est publiée pour lui. Tant que ce n'est pas confirmé, considérer que les noms
+d'entités et surtout les écritures (commandes) peuvent ne pas correspondre. Ne jamais supposer qu'un registre
+du SG05LP1 est valable sur le SG06LP1.
 Les chauffe-eau des Airbnb sont pilotés par une automatisation horaire de Lucas : le panneau les **affiche
 seulement** et ne doit jamais les commander.
 
@@ -49,8 +55,12 @@ Ne pas créer de tag ni de release : ce n'est pas autorisé pour l'agent, et une
 **B. Tout ce qui peut agir sur l'onduleur ou sur la configuration de HA** :
 `_applyCtl`, `_touHTML`, `_ctlRow`, le catalogue `CONTROLS` / `CONTROL_DOMAINS` / `CONTROL_SECTIONS`, `callService`,
 `energy/save_prefs` (`pushToEnergy`), le stockage de config, ou toute nouvelle commande.
-→ Branche `agent/<sujet>` (version incrémentée et CHANGELOG inclus), puis **pull request** créée avec `gh pr create`
-(libellé `pilotage`, description qui explique l'effet sur l'onduleur et comment le vérifier). Ne rien pousser sur `main`.
+→ Branche `agent/<sujet>` (version incrémentée et CHANGELOG inclus), puis **pull request** via l'API REST
+(`gh pr create` passe par GraphQL, refusé dans les sessions Claude) :
+`gh api repos/FRHOME/ha-solar-panel/pulls -f title='…' -f head='agent/<sujet>' -f base=main -f body='…'`
+(ajouter `-F draft=true` pour un brouillon), puis le libellé :
+`gh api repos/FRHOME/ha-solar-panel/issues/<n>/labels -f 'labels[]=pilotage'`.
+La description explique l'effet sur l'onduleur et comment le vérifier. Ne rien pousser sur `main`.
 Quand Lucas fusionne, HACS propose la mise à jour.
 
 En cas de doute, appliquer B.
@@ -68,8 +78,9 @@ En cas de doute, appliquer B.
 ## Veille pour les améliorations
 
 - ha-solarman : `custom_components/solarman/inverter_definitions/deye_hybrid.yaml` (davidrapan/ha-solarman) —
-  entités nouvelles ou renommées → catalogue + suffixes + démo.
-- Fiche technique Deye SG05LP1-EU-AM2-P (valeurs `DEYE_INSTALL`).
+  entités nouvelles ou renommées → catalogue + suffixes + démo. **Surveiller en priorité** l'ajout du SG06LP1
+  à la liste des appareils confirmés (wiki « Supported Devices ») ou d'un profil dédié.
+- Fiche technique Deye SUN-7/7.6/8/10/12K-SG06LP1-EU-BM3 (valeurs `DEYE_INSTALL` et `DEFAULT_CONFIG.install`).
 - Notes de version Home Assistant : API WebSocket `energy/*`, `recorder/statistics_during_period`, `history/*`,
   `frontend/*_data`, puissance dans le tableau Énergie (`stat_rate`), changements de `panel_custom`.
 - Helios / Helios Forecast (ReikanYsora) : format de la prévision, nouveaux capteurs.

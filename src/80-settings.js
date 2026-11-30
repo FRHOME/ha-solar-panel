@@ -8,8 +8,9 @@ const SETTINGS_TABS = [
   ['backup', 'Sauvegarde', 'inverter'],
 ];
 const DEYE_INSTALL = {
-  inverter_model: 'Deye SUN-8K-SG05LP1-EU-AM2-P', inverter_ac_w: 8000, inverter_pv_max_w: 12800, inverter_pv_access_w: 16000,
-  mppt_count: 2, mppt_min_v: 150, mppt_max_v: 425, max_dc_v: 500, startup_v: 125, mppt_max_a: 32, battery_v_min: 40, battery_v_max: 60, battery_max_a: 190,
+  inverter_model: 'Deye SUN-8K-SG06LP1-EU-BM3', inverter_ac_w: 8000, inverter_pv_max_w: 12800, inverter_pv_access_w: 16000,
+  mppt_count: 3, mppt_min_v: 150, mppt_max_v: 425, max_dc_v: 500, startup_v: 125, mppt_max_a: 36,
+  mppt_currents: [36, 18, 18], mppt_strings_max: [2, 1, 1], battery_v_min: 40, battery_v_max: 60, battery_max_a: 185,
 };
 
 Object.assign(SolarPanel.prototype, {
@@ -116,15 +117,18 @@ Object.assign(SolarPanel.prototype, {
         ${this._f('Puissance PV max en entrée (W)', 'install.inverter_pv_max_w', 'num')}
         ${this._f('Puissance PV raccordable (W)', 'install.inverter_pv_access_w', 'num')}
         ${this._f('Nombre de MPPT', 'install.mppt_count', 'select', { opts: [[1, '1'], [2, '2'], [3, '3'], [4, '4']], rr: true })}
-        ${this._f('Courant max par MPPT (A)', 'install.mppt_max_a', 'num')}
         ${this._f('Plage MPPT min (V)', 'install.mppt_min_v', 'num')}
         ${this._f('Plage MPPT max (V)', 'install.mppt_max_v', 'num')}
         ${this._f('Tension DC max (V)', 'install.max_dc_v', 'num')}
         ${this._f('Tension de démarrage (V)', 'install.startup_v', 'num')}
         ${this._f('Batterie : tension min (V)', 'install.battery_v_min', 'num')}
         ${this._f('Batterie : tension max (V)', 'install.battery_v_max', 'num')}
-      </div>`, 'Valeurs de la fiche technique Deye SUN-8K-SG05LP1-EU-AM2-P : 2 MPPT (2+2 entrées string), 12,8 kW PV max, 500 V max, plage MPPT 150–425 V, démarrage 125 V, batterie 40–60 V / 190 A.',
-      `<button class="btn" data-sa="reset-deye">Valeurs Deye 8K AM2</button>`) +
+      </div>
+      <div class="grid3" style="margin-top:12px">${Array.from({ length: +I.mppt_count || 1 }, (_, k) => `<div class="listrow" style="grid-template-columns:1fr 1fr;margin:0">
+        ${this._f(`MPPT ${k + 1} : courant max (A)`, `install.mppt_currents.${k}`, 'num', { rr: true })}
+        ${this._f(`MPPT ${k + 1} : strings max`, `install.mppt_strings_max.${k}`, 'num', { rr: true, min: 1, max: 4 })}</div>`).join('')}</div>`,
+      'Valeurs de la fiche technique Deye SUN-8K-SG06LP1-EU-BM3 : 3 MPPT (2 + 1 + 1 strings, 36 / 18 / 18 A), 12,8 kW PV max en entrée (16 kW raccordables), 500 V max, plage MPPT 150–425 V, démarrage 125 V, batterie 40–60 V / 185 A.',
+      `<button class="btn" data-sa="reset-deye">Valeurs Deye 8K SG06 BM3</button>`) +
       this._fs('Panneaux', `<div class="grid3">
         ${this._f('Modèle', 'install.panel_model', 'text', { ph: 'ex. 500 W bifacial' })}
         ${this._f('Puissance crête (Wc)', 'install.panel_wp', 'num', { rr: true })}
@@ -149,7 +153,7 @@ Object.assign(SolarPanel.prototype, {
         </div>
       </div>`) +
       this._fs('Strings', strings + `<button class="btn" data-sa="list-add" data-list="install.strings">+ Ajouter un string</button>`,
-        'Chaque entrée MPPT du Deye 8K accepte 2 strings en parallèle. Les panneaux d’un string sont en série.') +
+        'Les panneaux d’un string sont en série. Sur le Deye 8K SG06, le MPPT 1 accepte 2 strings en parallèle (36 A), les MPPT 2 et 3 un string chacun (18 A). Avec 2 strings identiques, les mettre sur les MPPT 2 et 3 garde un suivi séparé de chaque string et laisse le MPPT 1 libre pour une extension.') +
       this._fs('Contrôles de compatibilité', this._installChecks());
   },
   _installChecks() {
@@ -161,7 +165,8 @@ Object.assign(SolarPanel.prototype, {
     for (let m = 1; m <= I.mppt_count; m++) {
       const strs = I.strings.map((s, k) => ({ ...s, k })).filter((s) => Number(s.mppt) === m);
       if (!strs.length) { c('na', `MPPT ${m} : aucun string.`); continue; }
-      if (strs.length > 2) c('bad', `MPPT ${m} : ${strs.length} strings, le Deye en accepte 2 par MPPT.`);
+      const maxS = I.mppt_strings_max?.[m - 1] ?? 2, maxA = I.mppt_currents?.[m - 1] ?? I.mppt_max_a;
+      if (strs.length > maxS) c('bad', `MPPT ${m} : ${strs.length} strings, cette entrée en accepte ${maxS}.`);
       const counts = strs.map((s) => I.layout.filter((v) => v === s.k).length);
       if (new Set(counts).size > 1) c('bad', `MPPT ${m} : strings de longueurs différentes (${counts.join(' / ')} panneaux) en parallèle.`);
       const np = counts[0];
@@ -175,7 +180,7 @@ Object.assign(SolarPanel.prototype, {
       }
       if (I.panel_imp > 0) {
         const a = strs.length * I.panel_imp;
-        c(a <= I.mppt_max_a ? 'ok' : 'bad', `MPPT ${m} : courant ≈ ${nf1.format(a)} A (max ${I.mppt_max_a} A).`);
+        c(a <= maxA ? 'ok' : 'bad', `MPPT ${m} : courant ≈ ${nf1.format(a)} A (max ${maxA} A).`);
       }
     }
     if (!(I.panel_vmp > 0 && I.panel_voc > 0)) c('na', 'Renseigne Vmp et Voc du panneau pour vérifier les tensions de string.');

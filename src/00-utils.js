@@ -1,8 +1,8 @@
 /*
  * solar-panel.js — Tableau de bord solaire pour Home Assistant (panel_custom)
  *
- * Conçu pour l'onduleur hybride Deye SUN-8K-SG05LP1-EU-AM2-P (et toute la série
- * SG0xLP1 / Sunsynk), avec les noms d'entités de l'intégration ha-solarman
+ * Conçu pour l'onduleur hybride Deye SUN-8K-SG06LP1-EU-BM3 (3 MPPT), et utilisable avec
+ * les autres Deye monophasés basse tension (SG0xLP1 / Sunsynk), avec les noms d'entités de l'intégration ha-solarman
  * (davidrapan/ha-solarman, profil deye_hybrid). Tout est configurable depuis
  * la popup ⚙ du panneau : n'importe quelle entité HA peut alimenter n'importe
  * quelle donnée (syntaxe « entity_id|attribut » acceptée).
@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';

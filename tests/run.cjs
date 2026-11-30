@@ -40,6 +40,9 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     check(await sp.locator('#card-flow svg').count() === 1, 'démo : carte flux rendue');
     check(!/—/.test(await sp.locator('#v-pv').textContent()), 'démo : puissance PV affichée');
     check(await sp.locator('#dayChart path').count() > 3, 'démo : courbe du jour tracée');
+    const strRows = await sp.locator('#cb-roof .str').count();
+    check(strRows === 2, `démo : champ PV avec 2 strings affichés sur 3 MPPT (${strRows})`);
+    check(/MPPT 2/.test(await sp.locator('#cb-roof').textContent()) && /MPPT 3/.test(await sp.locator('#cb-roof').textContent()), 'démo : strings sur les MPPT 2 et 3');
     check(await sp.locator('#card-battery').evaluate((e) => e.style.display === 'none'), 'démo sans batterie : carte batterie masquée');
     await page.screenshot({ path: path.join(OUT, 'demo-desktop.png'), fullPage: true });
     await sp.locator('input[data-act="demo-batt"]').check();

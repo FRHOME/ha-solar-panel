@@ -87,6 +87,7 @@ class SolarPanel extends HTMLElement {
       if (!this._demoHass) this._demoHass = new DemoHass({ battery: !!this.cfg.general.demo_battery });
       this._demoHass.onChange = (why) => { this.model.setHass(this._demoHass.hass); if (why === 'service' || why === 'battery') { this.model.statsCache.clear(); this.model.tick(true); } this._render(); };
       this._demoHass.minute = this.ui.demoMinute;
+      this._demoHass.setStrings(this.cfg.install);
       if (this._demoHass.battery !== !!this.cfg.general.demo_battery) this._demoHass.setBattery(!!this.cfg.general.demo_battery);
       this._demoHass.compute();
     }
@@ -392,7 +393,7 @@ class SolarPanel extends HTMLElement {
     const row = (col, l, v) => `<div class="row"><span><i style="background:${col}"></i>${l}</span><span>${v}</span></div>`;
     const g = S.grid[i];
     let html = `<b>${fmtHM(i * STEP)}</b>${row('var(--solar)', 'Production', fmtW(S.pv[i]))}`;
-    if (this.ui.series.strings) this._snap.mppts.forEach((mp, k) => { html += row(mp.color, mp.name, fmtW(S.strings?.[k]?.[i])); });
+    if (this.ui.series.strings) this._snap.mppts.forEach((mp, k) => { if (mp.panels > 0) html += row(mp.color, mp.name, fmtW(S.strings?.[k]?.[i])); });
     html += row('var(--solar)', 'Prévision', fc && Math.abs(fc.m - m) <= 60 ? fmtW(fc.w) : '—');
     html += row('var(--home)', 'Consommation', fmtW(S.load[i]));
     html += row('var(--gridc)', ok(g) && g < 0 ? 'Injection' : 'Soutirage', ok(g) ? fmtW(Math.abs(g)) : '—');
@@ -428,7 +429,7 @@ class SolarPanel extends HTMLElement {
       const bg = `color-mix(in srgb, ${col} ${Math.round(18 + k * 82)}%, #1d2430)`;
       return `<div class="pnl" style="width:${cw}px;height:${ch}px;background-color:${bg}" title="${esc(I.strings[v]?.name)} · ${ok(per) ? fmtW(per) : '—'}">${ok(per) && cw > 40 ? `${nf0.format(per)}<small>W</small>` : ''}</div>`;
     }).join('');
-    const strs = s.mppts.map((m) => {
+    const strs = s.mppts.filter((m) => m.panels > 0 || (m.w || 0) > 20).map((m) => {
       const pct = ok(m.w) && m.wp ? (m.w / m.wp) * 100 : null;
       const vWarn = ok(m.v) && ok(m.w) && m.w > 50 && (m.v < I.mppt_min_v || m.v > I.mppt_max_v);
       return `<div class="str"><div class="h"><span><i class="sw" style="background:${m.color}"></i>${esc(m.name)} <span class="muted small">MPPT ${m.mppt} · ${m.panels} pan.</span></span><b>${fmtW(m.w)}</b></div>
@@ -868,6 +869,7 @@ class SolarPanel extends HTMLElement {
         this.ui.demoMinute = Number(t.value);
         this.$('#dmo').textContent = fmtHM(this.ui.demoMinute);
         this._demoHass.minute = this.ui.demoMinute;
+      this._demoHass.setStrings(this.cfg.install);
         this._demoHass.compute(); this.model.setHass(this._demoHass.hass);
         clearTimeout(this._dmT); this._dmT = setTimeout(() => { this.model.statsCache.clear(); this.model.tick(true); }, 250);
         this._sig.day = null;

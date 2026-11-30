@@ -1,8 +1,13 @@
 # ha-solar-panel
 
 Tableau de bord solaire plein écran pour Home Assistant (`panel_custom`), conçu pour l'onduleur hybride
-**Deye SUN-8K-SG05LP1-EU-AM2-P** (série SG0xLP1 / Sunsynk) remonté par **ha-solarman**, avec l'historique et la prévision
+**Deye SUN-8K-SG06LP1-EU-BM3** (3 MPPT), utilisable avec les autres Deye monophasés basse tension (SG0xLP1 / Sunsynk), remonté par **ha-solarman**, avec l'historique et la prévision
 du **tableau Énergie** (Helios Forecast, Forecast.Solar…). Tout se configure dans la popup ⚙ du panneau.
+
+> **SG06LP1 et ha-solarman** : à ce jour, ce modèle ne figure pas parmi les appareils confirmés de ha-solarman,
+> et aucune carte de registres complète et vérifiée n'est publiée. Le panneau s'appuie sur les noms d'entités du
+> profil `deye_hybrid` : à la mise en service, compare les valeurs affichées avec l'écran de l'onduleur
+> (PV par MPPT, réseau, charge, batterie) avant de te fier aux chiffres, et surtout avant d'utiliser le pilotage.
 
 ## Installation avec HACS (mises à jour automatiques)
 

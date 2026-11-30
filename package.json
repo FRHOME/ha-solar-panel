@@ -1,6 +1,6 @@
 {
   "name": "ha-solar-panel",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Tableau de bord solaire (panel_custom) pour Home Assistant — Deye SG05LP1 / ha-solarman",
   "private": true,
   "scripts": {

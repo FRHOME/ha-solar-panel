@@ -1,8 +1,8 @@
 /*
  * solar-panel.js — Tableau de bord solaire pour Home Assistant (panel_custom)
  *
- * Conçu pour l'onduleur hybride Deye SUN-8K-SG05LP1-EU-AM2-P (et toute la série
- * SG0xLP1 / Sunsynk), avec les noms d'entités de l'intégration ha-solarman
+ * Conçu pour l'onduleur hybride Deye SUN-8K-SG06LP1-EU-BM3 (3 MPPT), et utilisable avec
+ * les autres Deye monophasés basse tension (SG0xLP1 / Sunsynk), avec les noms d'entités de l'intégration ha-solarman
  * (davidrapan/ha-solarman, profil deye_hybrid). Tout est configurable depuis
  * la popup ⚙ du panneau : n'importe quelle entité HA peut alimenter n'importe
  * quelle donnée (syntaxe « entity_id|attribut » acceptée).
@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -331,15 +331,18 @@ const DEFAULT_CONFIG = {
   version: 2,
   general: { title: 'Solaire', theme: 'auto', demo: false, demo_battery: false, history_refresh_s: 300, forecast_refresh_s: 1800 },
   install: {
-    // Onduleur — fiche technique Deye SUN-8K-SG05LP1-EU-AM2-P
-    inverter_model: 'Deye SUN-8K-SG05LP1-EU-AM2-P', inverter_ac_w: 8000, inverter_pv_max_w: 12800, inverter_pv_access_w: 16000,
-    mppt_count: 2, mppt_min_v: 150, mppt_max_v: 425, max_dc_v: 500, startup_v: 125, mppt_max_a: 32, battery_v_min: 40, battery_v_max: 60, battery_max_a: 190,
+    // Onduleur — fiche technique Deye SUN-8K-SG06LP1-EU-BM3
+    inverter_model: 'Deye SUN-8K-SG06LP1-EU-BM3', inverter_ac_w: 8000, inverter_pv_max_w: 12800, inverter_pv_access_w: 16000,
+    mppt_count: 3, mppt_min_v: 150, mppt_max_v: 425, max_dc_v: 500, startup_v: 125, mppt_max_a: 36,
+    mppt_currents: [36, 18, 18],      // courant max de fonctionnement par MPPT (A)
+    mppt_strings_max: [2, 1, 1],      // nombre de strings acceptés par MPPT
+    battery_v_min: 40, battery_v_max: 60, battery_max_a: 185,
     // Panneaux
     panel_model: '', panel_wp: 500, panel_vmp: 0, panel_voc: 0, panel_imp: 0, panel_isc: 0, panel_temp_coef_voc: -0.27,
     rows: 4, cols: 3, orientation: 'paysage', azimuth: 180, tilt: 30,
     strings: [
-      { name: 'String 1', mppt: 1, color: '#c98500' },
-      { name: 'String 2', mppt: 2, color: '#9085e9' },
+      { name: 'String 1', mppt: 2, color: '#c98500' },
+      { name: 'String 2', mppt: 3, color: '#9085e9' },
     ],
     layout: [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1],
   },
@@ -376,6 +379,10 @@ function normalizeConfig(cfg) {
   I.cols = clamp(Math.round(+I.cols || 1), 1, 16);
   I.mppt_count = clamp(Math.round(+I.mppt_count || 1), 1, 4);
   if (!Array.isArray(I.strings) || !I.strings.length) I.strings = clone(DEFAULT_CONFIG.install.strings);
+  // Limites par MPPT (ajoutées en 2.1.0) : complétées à partir de l'ancienne valeur unique
+  const perMppt = (arr, fb) => Array.from({ length: I.mppt_count }, (_, k) => { const v = Number(Array.isArray(arr) ? arr[k] : NaN); return v > 0 ? v : fb; });
+  I.mppt_currents = perMppt(I.mppt_currents, +I.mppt_max_a || 18);
+  I.mppt_strings_max = perMppt(I.mppt_strings_max, 2);
   const slots = I.rows * I.cols;
   if (!Array.isArray(I.layout)) I.layout = [];
   I.layout = Array.from({ length: slots }, (_, k) => {
@@ -962,7 +969,7 @@ class Model {
   }
 }
 /* ======================================================================
- * Démo : un faux objet « hass » qui imite un Deye SG05LP1 remonté par
+ * Démo : un faux objet « hass » qui imite un Deye SG06LP1 (3 MPPT) remonté par
  * ha-solarman (préfixe « inverter_ »). Le panneau utilise exactement le
  * même code que pour un vrai Home Assistant : états, services, historique,
  * statistiques recorder, préférences Énergie, prévision.
@@ -1079,6 +1086,8 @@ class DemoHass {
     this.cache = new Map();
     this.userData = {};
     try { this.userData = JSON.parse(localStorage.getItem('solar-panel-demo') || '{}'); } catch (e) { /* stockage indisponible */ }
+    this.strings = [{ mppt: 2, panels: 6 }, { mppt: 3, panels: 6 }];
+    this._mc = new WeakMap();
     this.ctl = this.defaultControls();
     this.prefs = this.defaultPrefs();
     this.compute();
@@ -1200,22 +1209,24 @@ class DemoHass {
     const put = (id, state, unit, extra = {}) => { st[id] = { entity_id: id, state: String(state), attributes: { unit_of_measurement: unit, friendly_name: extra.name || id.split('.')[1].replace(/_/g, ' '), ...extra } }; };
     const r1 = (v, d = 1) => Math.round(v * 10 ** d) / 10 ** d;
     const jit = (Math.sin(Date.now() / 1700) + Math.sin(Date.now() / 2900)) * 0.006;
-    let pv = A.pv[i] * (1 + jit), pv1 = A.pv1[i] * (1 + jit), pv2 = A.pv2[i] * (1 + jit);
+    let pv = A.pv[i] * (1 + jit);
+    const MP = this.mpptArrays(A);
     const load = A.load[i];
     let batt = A.batt[i], grid = A.grid[i];
     if (this.battery) batt -= pv - A.pv[i]; else grid -= pv - A.pv[i];
     const soc = A.soc[i];
-    const vStr = (w) => (w > 15 ? 236 + 18 * Math.sqrt(w / 3000) + 1.5 * Math.sin(Date.now() / 3100) : 8 * Math.random());
-    const v1 = vStr(pv1), v2 = vStr(pv2);
     const bv = this.battery ? 49.6 + soc * 0.045 : 0.3;
     const amb = 11 + 4 * Math.sin((Math.PI * (this.minute - 480)) / 720);
     put(`sensor.${P}pv_power`, Math.round(pv), 'W', { device_class: 'power', state_class: 'measurement' });
-    put(`sensor.${P}pv1_power`, Math.round(pv1), 'W'); put(`sensor.${P}pv2_power`, Math.round(pv2), 'W');
-    put(`sensor.${P}pv3_power`, 0, 'W'); put(`sensor.${P}pv4_power`, 0, 'W');
-    put(`sensor.${P}pv1_voltage`, r1(v1), 'V'); put(`sensor.${P}pv2_voltage`, r1(v2), 'V');
-    put(`sensor.${P}pv3_voltage`, 0, 'V'); put(`sensor.${P}pv4_voltage`, 0, 'V');
-    put(`sensor.${P}pv1_current`, r1(pv1 / Math.max(v1, 1)), 'A'); put(`sensor.${P}pv2_current`, r1(pv2 / Math.max(v2, 1)), 'A');
-    put(`sensor.${P}pv3_current`, 0, 'A'); put(`sensor.${P}pv4_current`, 0, 'A');
+    for (let m = 1; m <= 4; m++) {
+      const w = MP[m][i] * (1 + jit);
+      const strs = this.strings.filter((s) => s.mppt === m);
+      const n = strs[0]?.panels || 0;
+      const v = w > 15 && n ? n * (39.3 + 3 * Math.sqrt(w / (n * 500 * strs.length))) + 1.5 * Math.sin(Date.now() / 3100 + m) : 6 * Math.random();
+      put(`sensor.${P}pv${m}_power`, Math.round(w), 'W');
+      put(`sensor.${P}pv${m}_voltage`, r1(v), 'V');
+      put(`sensor.${P}pv${m}_current`, r1(w / Math.max(v, 1)), 'A');
+    }
     put(`sensor.${P}grid_power`, Math.round(grid), 'W'); put(`sensor.${P}external_power`, Math.round(grid), 'W');
     put(`sensor.${P}grid_voltage`, r1(231 + 3 * Math.sin(Date.now() / 5000) - grid / 2500), 'V');
     put(`sensor.${P}grid_l1_current`, r1(Math.abs(grid) / 231), 'A');
@@ -1277,6 +1288,22 @@ class DemoHass {
     };
     return this.hass;
   }
+  /* Répartition des strings sur les MPPT, reprise de la config d'installation */
+  setStrings(I) {
+    const cnt = (k) => (I.layout || []).filter((v) => v === k).length;
+    const list = (I.strings || []).map((s, k) => ({ mppt: clamp(+s.mppt || 1, 1, 4), panels: cnt(k) })).filter((s) => s.panels > 0);
+    if (list.length) this.strings = list;
+    this._mc = new WeakMap();
+  }
+  // Puissance par MPPT (W) sur la journée : la simulation produit deux moitiés de champ (pv1, pv2 ombrée l'après-midi)
+  mpptArrays(A) {
+    if (this._mc.has(A)) return this._mc.get(A);
+    const tot = this.strings.reduce((a, s) => a + s.panels, 0) || 1;
+    const out = { 1: new Array(N).fill(0), 2: new Array(N).fill(0), 3: new Array(N).fill(0), 4: new Array(N).fill(0) };
+    for (let i = 0; i < N; i++) this.strings.forEach((s, k) => { out[s.mppt][i] += (k % 2 ? A.pv2[i] : A.pv1[i]) * ((2 * s.panels) / tot); });
+    this._mc.set(A, out);
+    return out;
+  }
   setMinute(m) { this.minute = m; this.compute(); this.onChange?.(); }
   setBattery(b) {
     this.battery = !!b;
@@ -1310,7 +1337,7 @@ class DemoHass {
         const f = {
           [`sensor.${P}pv_power`]: A.pv, [`sensor.${P}load_power`]: A.load, [`sensor.${P}grid_power`]: A.grid, [`sensor.${P}external_power`]: A.grid,
           [`sensor.${P}battery_power`]: this.battery ? A.batt : null, [`sensor.${P}battery`]: this.battery ? A.soc : null,
-          [`sensor.${P}pv1_power`]: A.pv1, [`sensor.${P}pv2_power`]: A.pv2,
+          ...Object.fromEntries([1, 2, 3, 4].map((m) => [`sensor.${P}pv${m}_power`, this.mpptArrays(A)[m]])),
         };
         const out = {};
         for (const id of m.entity_ids || []) {
@@ -1708,7 +1735,7 @@ function dayChartSVG({ w, S, fc, minute, tg, mppts, sun }) {
   const exp = (S.grid || []).map((v) => (ok(v) ? Math.max(0, -v) : null));
   const vis = [];
   if (tg.pv && !tg.strings) vis.push(...S.pv.filter(ok));
-  if (tg.strings) for (const a of S.strings || []) vis.push(...a.filter(ok));
+  if (tg.strings) (S.strings || []).forEach((a, k) => { if (mppts[k]?.panels !== 0) vis.push(...a.filter(ok)); });
   if (tg.load) vis.push(...S.load.filter(ok));
   if (tg.forecast) vis.push(...fc.map((p) => p.w));
   if (tg.import) vis.push(...imp.filter(ok));
@@ -1724,7 +1751,7 @@ function dayChartSVG({ w, S, fc, minute, tg, mppts, sun }) {
   const fcPath = fc.length ? 'M' + fc.map((p) => `${x(p.m).toFixed(1)},${y(p.w).toFixed(1)}`).join('L') : '';
   const parts = [];
   if (tg.pv && !tg.strings) parts.push(`<path d="${areaOf(S.pv, x, y)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y)}" fill="none" stroke="var(--solar)" stroke-width="2" stroke-linejoin="round"/>`);
-  if (tg.strings) (S.strings || []).forEach((a, k) => parts.push(`<path d="${pathOf(a, x, y)}" fill="none" stroke="${mppts[k]?.color || 'var(--solar)'}" stroke-width="2" stroke-linejoin="round"/>`));
+  if (tg.strings) (S.strings || []).forEach((a, k) => mppts[k]?.panels !== 0 && parts.push(`<path d="${pathOf(a, x, y)}" fill="none" stroke="${mppts[k]?.color || 'var(--solar)'}" stroke-width="2" stroke-linejoin="round"/>`));
   if (tg.forecast && fcPath) parts.push(`<path d="${fcPath}" fill="none" stroke="var(--solar)" stroke-width="1.6" stroke-dasharray="5 4" opacity=".9"/>`);
   if (tg.import) parts.push(`<path d="${pathOf(imp, x, y)}" fill="none" stroke="var(--gridc)" stroke-width="2"/>`);
   if (tg.export) parts.push(`<path d="${pathOf(exp, x, y)}" fill="none" stroke="var(--gridc)" stroke-width="2" stroke-dasharray="2 3"/>`);
@@ -1890,6 +1917,7 @@ class SolarPanel extends HTMLElement {
       if (!this._demoHass) this._demoHass = new DemoHass({ battery: !!this.cfg.general.demo_battery });
       this._demoHass.onChange = (why) => { this.model.setHass(this._demoHass.hass); if (why === 'service' || why === 'battery') { this.model.statsCache.clear(); this.model.tick(true); } this._render(); };
       this._demoHass.minute = this.ui.demoMinute;
+      this._demoHass.setStrings(this.cfg.install);
       if (this._demoHass.battery !== !!this.cfg.general.demo_battery) this._demoHass.setBattery(!!this.cfg.general.demo_battery);
       this._demoHass.compute();
     }
@@ -2195,7 +2223,7 @@ class SolarPanel extends HTMLElement {
     const row = (col, l, v) => `<div class="row"><span><i style="background:${col}"></i>${l}</span><span>${v}</span></div>`;
     const g = S.grid[i];
     let html = `<b>${fmtHM(i * STEP)}</b>${row('var(--solar)', 'Production', fmtW(S.pv[i]))}`;
-    if (this.ui.series.strings) this._snap.mppts.forEach((mp, k) => { html += row(mp.color, mp.name, fmtW(S.strings?.[k]?.[i])); });
+    if (this.ui.series.strings) this._snap.mppts.forEach((mp, k) => { if (mp.panels > 0) html += row(mp.color, mp.name, fmtW(S.strings?.[k]?.[i])); });
     html += row('var(--solar)', 'Prévision', fc && Math.abs(fc.m - m) <= 60 ? fmtW(fc.w) : '—');
     html += row('var(--home)', 'Consommation', fmtW(S.load[i]));
     html += row('var(--gridc)', ok(g) && g < 0 ? 'Injection' : 'Soutirage', ok(g) ? fmtW(Math.abs(g)) : '—');
@@ -2231,7 +2259,7 @@ class SolarPanel extends HTMLElement {
       const bg = `color-mix(in srgb, ${col} ${Math.round(18 + k * 82)}%, #1d2430)`;
       return `<div class="pnl" style="width:${cw}px;height:${ch}px;background-color:${bg}" title="${esc(I.strings[v]?.name)} · ${ok(per) ? fmtW(per) : '—'}">${ok(per) && cw > 40 ? `${nf0.format(per)}<small>W</small>` : ''}</div>`;
     }).join('');
-    const strs = s.mppts.map((m) => {
+    const strs = s.mppts.filter((m) => m.panels > 0 || (m.w || 0) > 20).map((m) => {
       const pct = ok(m.w) && m.wp ? (m.w / m.wp) * 100 : null;
       const vWarn = ok(m.v) && ok(m.w) && m.w > 50 && (m.v < I.mppt_min_v || m.v > I.mppt_max_v);
       return `<div class="str"><div class="h"><span><i class="sw" style="background:${m.color}"></i>${esc(m.name)} <span class="muted small">MPPT ${m.mppt} · ${m.panels} pan.</span></span><b>${fmtW(m.w)}</b></div>
@@ -2671,6 +2699,7 @@ class SolarPanel extends HTMLElement {
         this.ui.demoMinute = Number(t.value);
         this.$('#dmo').textContent = fmtHM(this.ui.demoMinute);
         this._demoHass.minute = this.ui.demoMinute;
+      this._demoHass.setStrings(this.cfg.install);
         this._demoHass.compute(); this.model.setHass(this._demoHass.hass);
         clearTimeout(this._dmT); this._dmT = setTimeout(() => { this.model.statsCache.clear(); this.model.tick(true); }, 250);
         this._sig.day = null;
@@ -2697,8 +2726,9 @@ const SETTINGS_TABS = [
   ['backup', 'Sauvegarde', 'inverter'],
 ];
 const DEYE_INSTALL = {
-  inverter_model: 'Deye SUN-8K-SG05LP1-EU-AM2-P', inverter_ac_w: 8000, inverter_pv_max_w: 12800, inverter_pv_access_w: 16000,
-  mppt_count: 2, mppt_min_v: 150, mppt_max_v: 425, max_dc_v: 500, startup_v: 125, mppt_max_a: 32, battery_v_min: 40, battery_v_max: 60, battery_max_a: 190,
+  inverter_model: 'Deye SUN-8K-SG06LP1-EU-BM3', inverter_ac_w: 8000, inverter_pv_max_w: 12800, inverter_pv_access_w: 16000,
+  mppt_count: 3, mppt_min_v: 150, mppt_max_v: 425, max_dc_v: 500, startup_v: 125, mppt_max_a: 36,
+  mppt_currents: [36, 18, 18], mppt_strings_max: [2, 1, 1], battery_v_min: 40, battery_v_max: 60, battery_max_a: 185,
 };
 
 Object.assign(SolarPanel.prototype, {
@@ -2805,15 +2835,18 @@ Object.assign(SolarPanel.prototype, {
         ${this._f('Puissance PV max en entrée (W)', 'install.inverter_pv_max_w', 'num')}
         ${this._f('Puissance PV raccordable (W)', 'install.inverter_pv_access_w', 'num')}
         ${this._f('Nombre de MPPT', 'install.mppt_count', 'select', { opts: [[1, '1'], [2, '2'], [3, '3'], [4, '4']], rr: true })}
-        ${this._f('Courant max par MPPT (A)', 'install.mppt_max_a', 'num')}
         ${this._f('Plage MPPT min (V)', 'install.mppt_min_v', 'num')}
         ${this._f('Plage MPPT max (V)', 'install.mppt_max_v', 'num')}
         ${this._f('Tension DC max (V)', 'install.max_dc_v', 'num')}
         ${this._f('Tension de démarrage (V)', 'install.startup_v', 'num')}
         ${this._f('Batterie : tension min (V)', 'install.battery_v_min', 'num')}
         ${this._f('Batterie : tension max (V)', 'install.battery_v_max', 'num')}
-      </div>`, 'Valeurs de la fiche technique Deye SUN-8K-SG05LP1-EU-AM2-P : 2 MPPT (2+2 entrées string), 12,8 kW PV max, 500 V max, plage MPPT 150–425 V, démarrage 125 V, batterie 40–60 V / 190 A.',
-      `<button class="btn" data-sa="reset-deye">Valeurs Deye 8K AM2</button>`) +
+      </div>
+      <div class="grid3" style="margin-top:12px">${Array.from({ length: +I.mppt_count || 1 }, (_, k) => `<div class="listrow" style="grid-template-columns:1fr 1fr;margin:0">
+        ${this._f(`MPPT ${k + 1} : courant max (A)`, `install.mppt_currents.${k}`, 'num', { rr: true })}
+        ${this._f(`MPPT ${k + 1} : strings max`, `install.mppt_strings_max.${k}`, 'num', { rr: true, min: 1, max: 4 })}</div>`).join('')}</div>`,
+      'Valeurs de la fiche technique Deye SUN-8K-SG06LP1-EU-BM3 : 3 MPPT (2 + 1 + 1 strings, 36 / 18 / 18 A), 12,8 kW PV max en entrée (16 kW raccordables), 500 V max, plage MPPT 150–425 V, démarrage 125 V, batterie 40–60 V / 185 A.',
+      `<button class="btn" data-sa="reset-deye">Valeurs Deye 8K SG06 BM3</button>`) +
       this._fs('Panneaux', `<div class="grid3">
         ${this._f('Modèle', 'install.panel_model', 'text', { ph: 'ex. 500 W bifacial' })}
         ${this._f('Puissance crête (Wc)', 'install.panel_wp', 'num', { rr: true })}
@@ -2838,7 +2871,7 @@ Object.assign(SolarPanel.prototype, {
         </div>
       </div>`) +
       this._fs('Strings', strings + `<button class="btn" data-sa="list-add" data-list="install.strings">+ Ajouter un string</button>`,
-        'Chaque entrée MPPT du Deye 8K accepte 2 strings en parallèle. Les panneaux d’un string sont en série.') +
+        'Les panneaux d’un string sont en série. Sur le Deye 8K SG06, le MPPT 1 accepte 2 strings en parallèle (36 A), les MPPT 2 et 3 un string chacun (18 A). Avec 2 strings identiques, les mettre sur les MPPT 2 et 3 garde un suivi séparé de chaque string et laisse le MPPT 1 libre pour une extension.') +
       this._fs('Contrôles de compatibilité', this._installChecks());
   },
   _installChecks() {
@@ -2850,7 +2883,8 @@ Object.assign(SolarPanel.prototype, {
     for (let m = 1; m <= I.mppt_count; m++) {
       const strs = I.strings.map((s, k) => ({ ...s, k })).filter((s) => Number(s.mppt) === m);
       if (!strs.length) { c('na', `MPPT ${m} : aucun string.`); continue; }
-      if (strs.length > 2) c('bad', `MPPT ${m} : ${strs.length} strings, le Deye en accepte 2 par MPPT.`);
+      const maxS = I.mppt_strings_max?.[m - 1] ?? 2, maxA = I.mppt_currents?.[m - 1] ?? I.mppt_max_a;
+      if (strs.length > maxS) c('bad', `MPPT ${m} : ${strs.length} strings, cette entrée en accepte ${maxS}.`);
       const counts = strs.map((s) => I.layout.filter((v) => v === s.k).length);
       if (new Set(counts).size > 1) c('bad', `MPPT ${m} : strings de longueurs différentes (${counts.join(' / ')} panneaux) en parallèle.`);
       const np = counts[0];
@@ -2864,7 +2898,7 @@ Object.assign(SolarPanel.prototype, {
       }
       if (I.panel_imp > 0) {
         const a = strs.length * I.panel_imp;
-        c(a <= I.mppt_max_a ? 'ok' : 'bad', `MPPT ${m} : courant ≈ ${nf1.format(a)} A (max ${I.mppt_max_a} A).`);
+        c(a <= maxA ? 'ok' : 'bad', `MPPT ${m} : courant ≈ ${nf1.format(a)} A (max ${maxA} A).`);
       }
     }
     if (!(I.panel_vmp > 0 && I.panel_voc > 0)) c('na', 'Renseigne Vmp et Voc du panneau pour vérifier les tensions de string.');

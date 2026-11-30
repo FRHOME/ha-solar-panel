@@ -188,15 +188,18 @@ const DEFAULT_CONFIG = {
   version: 2,
   general: { title: 'Solaire', theme: 'auto', demo: false, demo_battery: false, history_refresh_s: 300, forecast_refresh_s: 1800 },
   install: {
-    // Onduleur — fiche technique Deye SUN-8K-SG05LP1-EU-AM2-P
-    inverter_model: 'Deye SUN-8K-SG05LP1-EU-AM2-P', inverter_ac_w: 8000, inverter_pv_max_w: 12800, inverter_pv_access_w: 16000,
-    mppt_count: 2, mppt_min_v: 150, mppt_max_v: 425, max_dc_v: 500, startup_v: 125, mppt_max_a: 32, battery_v_min: 40, battery_v_max: 60, battery_max_a: 190,
+    // Onduleur — fiche technique Deye SUN-8K-SG06LP1-EU-BM3
+    inverter_model: 'Deye SUN-8K-SG06LP1-EU-BM3', inverter_ac_w: 8000, inverter_pv_max_w: 12800, inverter_pv_access_w: 16000,
+    mppt_count: 3, mppt_min_v: 150, mppt_max_v: 425, max_dc_v: 500, startup_v: 125, mppt_max_a: 36,
+    mppt_currents: [36, 18, 18],      // courant max de fonctionnement par MPPT (A)
+    mppt_strings_max: [2, 1, 1],      // nombre de strings acceptés par MPPT
+    battery_v_min: 40, battery_v_max: 60, battery_max_a: 185,
     // Panneaux
     panel_model: '', panel_wp: 500, panel_vmp: 0, panel_voc: 0, panel_imp: 0, panel_isc: 0, panel_temp_coef_voc: -0.27,
     rows: 4, cols: 3, orientation: 'paysage', azimuth: 180, tilt: 30,
     strings: [
-      { name: 'String 1', mppt: 1, color: '#c98500' },
-      { name: 'String 2', mppt: 2, color: '#9085e9' },
+      { name: 'String 1', mppt: 2, color: '#c98500' },
+      { name: 'String 2', mppt: 3, color: '#9085e9' },
     ],
     layout: [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1],
   },
@@ -233,6 +236,10 @@ function normalizeConfig(cfg) {
   I.cols = clamp(Math.round(+I.cols || 1), 1, 16);
   I.mppt_count = clamp(Math.round(+I.mppt_count || 1), 1, 4);
   if (!Array.isArray(I.strings) || !I.strings.length) I.strings = clone(DEFAULT_CONFIG.install.strings);
+  // Limites par MPPT (ajoutées en 2.1.0) : complétées à partir de l'ancienne valeur unique
+  const perMppt = (arr, fb) => Array.from({ length: I.mppt_count }, (_, k) => { const v = Number(Array.isArray(arr) ? arr[k] : NaN); return v > 0 ? v : fb; });
+  I.mppt_currents = perMppt(I.mppt_currents, +I.mppt_max_a || 18);
+  I.mppt_strings_max = perMppt(I.mppt_strings_max, 2);
   const slots = I.rows * I.cols;
   if (!Array.isArray(I.layout)) I.layout = [];
   I.layout = Array.from({ length: slots }, (_, k) => {
