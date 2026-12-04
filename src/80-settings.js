@@ -42,7 +42,7 @@ Object.assign(SolarPanel.prototype, {
       switch: [...CONTROL_DOMAINS.switch, 'water_heater', 'climate', 'light', 'fan'], time: CONTROL_DOMAINS.time, datetime: CONTROL_DOMAINS.datetime,
       button: CONTROL_DOMAINS.button, any: null,
     };
-    return Object.entries(groups).map(([k, doms]) => `<datalist id="dl-${k}">${ids.filter((id) => !doms || doms.includes(domainOf(id))).map((id) => `<option value="${esc(id)}">${esc(H.states[id].attributes?.friendly_name || '')}</option>`).join('')}</datalist>`).join('');
+    return Object.entries(groups).map(([k, doms]) => `<datalist id="dl-${k}">${ids.filter((id) => !doms || doms.includes(domainOf(id))).map((id) => `<option value="${esc(id)}">${esc(((n) => (n === id ? '' : n))(entityName(H, id)))}</option>`).join('')}</datalist>`).join('');
   },
   _sClose() { this._sov?.remove(); this._sov = null; this._draft = null; },
   _sRender() {

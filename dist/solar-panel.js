@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '2.2.0';
+const VERSION = '2.2.1';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -136,9 +136,19 @@ function numOf(hass, ref, kind) {
   return v;
 }
 const isAvail = (hass, ref) => { const r = readRef(hass, ref); return !!r && !r.missing && !BAD_STATES.has(r.state); };
+// Nom affiché : friendly_name, sinon registre des entités / appareils (HA 2026.11 annonce
+// la dépréciation de friendly_name), sinon la référence brute.
 const entityName = (hass, ref) => {
   const r = readRef(hass, ref);
-  return r?.st?.attributes?.friendly_name || ref || '';
+  const fn = r?.st?.attributes?.friendly_name;
+  if (fn) return fn;
+  const id = r?.id || (ref || '').split('|')[0].trim();
+  const e = hass?.entities?.[id];
+  const d = e?.device_id ? hass?.devices?.[e.device_id] : null;
+  const dn = d?.name_by_user || d?.name || '';
+  const en = e?.name || '';
+  if (en) return dn && !en.toLowerCase().startsWith(dn.toLowerCase()) ? `${dn} ${en}` : en;
+  return dn || ref || '';
 };
 const domainOf = (id) => (id || '').split('.')[0];
 /* ======================================================================
@@ -926,7 +936,8 @@ class Model {
     const pr = this.prices();
     T.cost = T.imp * pr.imp; T.revenue = T.exp * pr.exp; T.avoided = Math.max(0, T.load - T.imp) * pr.imp;
     T.yield = this.kwc() > 0 ? T.pv / this.kwc() : null;
-    const data = { R, buckets: B, totals: T, src: ids.src, hasBattery: ids.bd.length + ids.bc.length > 0 };
+    // Compteurs batterie présents mais toujours à zéro (pas de batterie) : pas de série batterie.
+    const data = { R, buckets: B, totals: T, src: ids.src, hasBattery: ids.bd.length + ids.bc.length > 0 && T.bd + T.bc > 0.01 };
     this.statsCache.set(key, { at: Date.now(), data });
     return data;
   }
@@ -1282,9 +1293,13 @@ class DemoHass {
     for (const [id, v] of Object.entries(this.ctl)) st[id] = { entity_id: id, ...v, attributes: { ...v.attributes } };
     // Entités sans rapport (pour tester les sélecteurs)
     put('sensor.salon_temperature', 20.4, '°C'); put('sensor.iphone_battery_level', 64, '%');
+    // Entité sans friendly_name (dépréciation annoncée dans HA 2026.11) : nom lu dans le registre
+    st['sensor.linky_puissance_apparente'] = { entity_id: 'sensor.linky_puissance_apparente', state: String(Math.round(Math.abs(grid) * 1.05)), attributes: { unit_of_measurement: 'VA' } };
+    const entities = { 'sensor.linky_puissance_apparente': { entity_id: 'sensor.linky_puissance_apparente', name: 'Puissance apparente', device_id: 'demo_linky' } };
+    const devices = { demo_linky: { id: 'demo_linky', name: 'Linky', name_by_user: null } };
     this.states = st;
     this.hass = {
-      states: st, themes: { darkMode: this.dark }, user: { name: 'Démo', is_admin: true }, language: 'fr', locale: { language: 'fr' },
+      states: st, entities, devices, themes: { darkMode: this.dark }, user: { name: 'Démo', is_admin: true }, language: 'fr', locale: { language: 'fr' },
       callWS: (m) => this.callWS(m), callService: (d, s, data) => this.callService(d, s, data), __demo: this,
     };
     return this.hass;
@@ -2767,7 +2782,7 @@ Object.assign(SolarPanel.prototype, {
       switch: [...CONTROL_DOMAINS.switch, 'water_heater', 'climate', 'light', 'fan'], time: CONTROL_DOMAINS.time, datetime: CONTROL_DOMAINS.datetime,
       button: CONTROL_DOMAINS.button, any: null,
     };
-    return Object.entries(groups).map(([k, doms]) => `<datalist id="dl-${k}">${ids.filter((id) => !doms || doms.includes(domainOf(id))).map((id) => `<option value="${esc(id)}">${esc(H.states[id].attributes?.friendly_name || '')}</option>`).join('')}</datalist>`).join('');
+    return Object.entries(groups).map(([k, doms]) => `<datalist id="dl-${k}">${ids.filter((id) => !doms || doms.includes(domainOf(id))).map((id) => `<option value="${esc(id)}">${esc(((n) => (n === id ? '' : n))(entityName(H, id)))}</option>`).join('')}</datalist>`).join('');
   },
   _sClose() { this._sov?.remove(); this._sov = null; this._draft = null; },
   _sRender() {
@@ -3162,4 +3177,4 @@ Object.assign(SolarPanel.prototype, {
 /* ============================ Enregistrement ============================ */
 if (!customElements.get('solar-panel')) customElements.define('solar-panel', SolarPanel);
 console.info(`%c SOLAR-PANEL %c v${VERSION} `, 'background:#c98500;color:#fff;font-weight:700;border-radius:3px 0 0 3px', 'background:#232321;color:#fff;border-radius:0 3px 3px 0');
-export { SolarPanel, DemoHass, Model, SENSORS, CONTROLS, DEFAULT_CONFIG };
+export { SolarPanel, DemoHass, Model, SENSORS, CONTROLS, DEFAULT_CONFIG, entityName };

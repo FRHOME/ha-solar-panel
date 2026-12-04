@@ -454,7 +454,8 @@ class Model {
     const pr = this.prices();
     T.cost = T.imp * pr.imp; T.revenue = T.exp * pr.exp; T.avoided = Math.max(0, T.load - T.imp) * pr.imp;
     T.yield = this.kwc() > 0 ? T.pv / this.kwc() : null;
-    const data = { R, buckets: B, totals: T, src: ids.src, hasBattery: ids.bd.length + ids.bc.length > 0 };
+    // Compteurs batterie présents mais toujours à zéro (pas de batterie) : pas de série batterie.
+    const data = { R, buckets: B, totals: T, src: ids.src, hasBattery: ids.bd.length + ids.bc.length > 0 && T.bd + T.bc > 0.01 };
     this.statsCache.set(key, { at: Date.now(), data });
     return data;
   }

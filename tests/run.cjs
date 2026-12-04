@@ -44,6 +44,13 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     check(strRows === 2, `démo : champ PV avec 2 strings affichés sur 3 MPPT (${strRows})`);
     check(/MPPT 2/.test(await sp.locator('#cb-roof').textContent()) && /MPPT 3/.test(await sp.locator('#cb-roof').textContent()), 'démo : strings sur les MPPT 2 et 3');
     check(await sp.locator('#card-battery').evaluate((e) => e.style.display === 'none'), 'démo sans batterie : carte batterie masquée');
+    check(!/Vers la batterie/.test(await sp.locator('#cb-history').textContent()), 'démo sans batterie : pas de série batterie dans l’historique');
+    const names = await page.evaluate(async () => {
+      const m = await import('/dist/solar-panel.js');
+      const h = document.querySelector('solar-panel')._demoHass.hass;
+      return [m.entityName(h, 'sensor.linky_puissance_apparente'), m.entityName(h, 'switch.chauffe_eau_rdc'), m.entityName(h, 'sensor.inconnu')];
+    });
+    check(names[0] === 'Linky Puissance apparente' && names[1] === 'Chauffe-eau Airbnb RDC' && names[2] === 'sensor.inconnu', `nom d’entité sans friendly_name (${names.join(' / ')})`);
     await page.screenshot({ path: path.join(OUT, 'demo-desktop.png'), fullPage: true });
     await sp.locator('input[data-act="demo-batt"]').check();
     await page.waitForTimeout(1500);

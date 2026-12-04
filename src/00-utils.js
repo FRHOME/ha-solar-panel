@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '2.2.0';
+const VERSION = '2.2.1';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -136,8 +136,18 @@ function numOf(hass, ref, kind) {
   return v;
 }
 const isAvail = (hass, ref) => { const r = readRef(hass, ref); return !!r && !r.missing && !BAD_STATES.has(r.state); };
+// Nom affiché : friendly_name, sinon registre des entités / appareils (HA 2026.11 annonce
+// la dépréciation de friendly_name), sinon la référence brute.
 const entityName = (hass, ref) => {
   const r = readRef(hass, ref);
-  return r?.st?.attributes?.friendly_name || ref || '';
+  const fn = r?.st?.attributes?.friendly_name;
+  if (fn) return fn;
+  const id = r?.id || (ref || '').split('|')[0].trim();
+  const e = hass?.entities?.[id];
+  const d = e?.device_id ? hass?.devices?.[e.device_id] : null;
+  const dn = d?.name_by_user || d?.name || '';
+  const en = e?.name || '';
+  if (en) return dn && !en.toLowerCase().startsWith(dn.toLowerCase()) ? `${dn} ${en}` : en;
+  return dn || ref || '';
 };
 const domainOf = (id) => (id || '').split('.')[0];

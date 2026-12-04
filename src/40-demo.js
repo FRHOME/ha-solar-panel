@@ -311,9 +311,13 @@ class DemoHass {
     for (const [id, v] of Object.entries(this.ctl)) st[id] = { entity_id: id, ...v, attributes: { ...v.attributes } };
     // Entités sans rapport (pour tester les sélecteurs)
     put('sensor.salon_temperature', 20.4, '°C'); put('sensor.iphone_battery_level', 64, '%');
+    // Entité sans friendly_name (dépréciation annoncée dans HA 2026.11) : nom lu dans le registre
+    st['sensor.linky_puissance_apparente'] = { entity_id: 'sensor.linky_puissance_apparente', state: String(Math.round(Math.abs(grid) * 1.05)), attributes: { unit_of_measurement: 'VA' } };
+    const entities = { 'sensor.linky_puissance_apparente': { entity_id: 'sensor.linky_puissance_apparente', name: 'Puissance apparente', device_id: 'demo_linky' } };
+    const devices = { demo_linky: { id: 'demo_linky', name: 'Linky', name_by_user: null } };
     this.states = st;
     this.hass = {
-      states: st, themes: { darkMode: this.dark }, user: { name: 'Démo', is_admin: true }, language: 'fr', locale: { language: 'fr' },
+      states: st, entities, devices, themes: { darkMode: this.dark }, user: { name: 'Démo', is_admin: true }, language: 'fr', locale: { language: 'fr' },
       callWS: (m) => this.callWS(m), callService: (d, s, data) => this.callService(d, s, data), __demo: this,
     };
     return this.hass;

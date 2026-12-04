@@ -2,6 +2,13 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 2.2.1 — 2026-12-04
+
+- Historique : la série « Vers la batterie » (légende, barres, info-bulle) n'apparaît plus quand les compteurs batterie existent mais restent à zéro (installation sans batterie).
+- Noms d'entités : si `friendly_name` est absent (dépréciation annoncée dans Home Assistant 2026.11), le panneau utilise le registre des entités et des appareils (« Appareil Entité »), dans les cartes et les sélecteurs de la configuration.
+- Démo : entité `sensor.linky_puissance_apparente` sans `friendly_name`, avec registre ; tests correspondants.
+- Veille : le SG06LP1 n'est toujours pas dans la liste des appareils confirmés de ha-solarman ; le verrouillage du pilotage reste recommandé.
+
 ## 2.2.0 — 2026-11-30
 
 - **Verrouillage du pilotage** (activé par défaut) : les réglages de l'onduleur restent affichés, mais aucune commande n'est envoyée tant qu'il n'est pas déverrouillé dans ⚙ → Pilotage. Protection tant que la compatibilité ha-solarman du SG06LP1 n'est pas vérifiée. Sans effet dans la démo.
