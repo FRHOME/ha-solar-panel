@@ -59,6 +59,19 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     });
     check(JSON.stringify(ep.tot) === '[["sensor.d"],["sensor.c"]]', 'tableau Énergie : batterie mesurée en total');
     check(JSON.stringify(ep.dir) === '[["sensor.dh","sensor.dg"],["sensor.cg","sensor.cs"],true]', `tableau Énergie : batterie mesurée par sens (HA 2026.12) ${JSON.stringify(ep.dir)}`);
+    const pushed = await page.evaluate(async () => {
+      const m = await import('/dist/solar-panel.js');
+      const run = async (batt) => {
+        let saved = null;
+        const md = new m.Model();
+        md.cfg.entities.total_batt_discharge = 'sensor.d'; md.cfg.entities.total_batt_charge = 'sensor.c';
+        md.hass = { callWS: async (msg) => { if (msg.type === 'energy/get_prefs') return saved || { energy_sources: [batt], device_consumption: [] }; if (msg.type === 'energy/save_prefs') saved = msg; return {}; } };
+        const ch = await md.pushToEnergy(true);
+        return ch.filter((c) => /Batterie/.test(c)).length;
+      };
+      return [await run({ type: 'battery', stat_energy_to_home: 'sensor.d', stat_energy_from_solar: 'sensor.c' }), await run({ type: 'battery', stat_energy_from: 'sensor.autre', stat_energy_to: 'sensor.autre2' })];
+    });
+    check(pushed[0] === 0 && pushed[1] === 1, `tableau Énergie : pas de batterie en double si déjà mesurée par sens (${pushed})`);
     await page.screenshot({ path: path.join(OUT, 'demo-desktop.png'), fullPage: true });
     await sp.locator('input[data-act="demo-batt"]').check();
     await page.waitForTimeout(1500);
