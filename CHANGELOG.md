@@ -2,6 +2,12 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 2.2.2 — 2026-12-16
+
+- Tableau Énergie : une batterie **mesurée par sens** (nouveauté de Home Assistant 2026.12 : `stat_energy_from_grid`, `stat_energy_from_solar`, `stat_energy_to_home`, `stat_energy_to_grid`, sans les totaux) est maintenant lue pour l'historique et le bilan (décharge = vers la maison + vers le réseau, charge = depuis le réseau + depuis le solaire). Les batteries mesurées en total fonctionnent comme avant.
+- Tests : lecture des deux formats de batterie du tableau Énergie.
+- Veille : le SG06LP1 n'est toujours pas dans la liste des appareils confirmés de ha-solarman ; le verrouillage du pilotage reste recommandé.
+
 ## 2.2.1 — 2026-12-04
 
 - Historique : la série « Vers la batterie » (légende, barres, info-bulle) n'apparaît plus quand les compteurs batterie existent mais restent à zéro (installation sans batterie).

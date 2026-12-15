@@ -51,6 +51,14 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       return [m.entityName(h, 'sensor.linky_puissance_apparente'), m.entityName(h, 'switch.chauffe_eau_rdc'), m.entityName(h, 'sensor.inconnu')];
     });
     check(names[0] === 'Linky Puissance apparente' && names[1] === 'Chauffe-eau Airbnb RDC' && names[2] === 'sensor.inconnu', `nom d’entité sans friendly_name (${names.join(' / ')})`);
+    const ep = await page.evaluate(async () => {
+      const m = await import('/dist/solar-panel.js');
+      const tot = m.Model.parsePrefs({ energy_sources: [{ type: 'battery', stat_energy_from: 'sensor.d', stat_energy_to: 'sensor.c' }] });
+      const dir = m.Model.parsePrefs({ energy_sources: [{ type: 'battery', stat_energy_from_grid: 'sensor.cg', stat_energy_from_solar: 'sensor.cs', stat_energy_to_home: 'sensor.dh', stat_energy_to_grid: 'sensor.dg' }] });
+      return { tot: [tot.bd, tot.bc], dir: [dir.bd, dir.bc, dir.hasBattery] };
+    });
+    check(JSON.stringify(ep.tot) === '[["sensor.d"],["sensor.c"]]', 'tableau Énergie : batterie mesurée en total');
+    check(JSON.stringify(ep.dir) === '[["sensor.dh","sensor.dg"],["sensor.cg","sensor.cs"],true]', `tableau Énergie : batterie mesurée par sens (HA 2026.12) ${JSON.stringify(ep.dir)}`);
     await page.screenshot({ path: path.join(OUT, 'demo-desktop.png'), fullPage: true });
     await sp.locator('input[data-act="demo-batt"]').check();
     await page.waitForTimeout(1500);

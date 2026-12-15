@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '2.2.1';
+const VERSION = '2.2.2';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -734,6 +734,9 @@ class Model {
         o.hasBattery = true;
         if (s.stat_energy_from) o.bd.push(s.stat_energy_from);
         if (s.stat_energy_to) o.bc.push(s.stat_energy_to);
+        // HA 2026.12 : batterie mesurée par sens (sans totaux) → décharge = vers maison + vers réseau, charge = depuis réseau + depuis solaire.
+        if (!s.stat_energy_from) for (const k of ['stat_energy_to_home', 'stat_energy_to_grid']) if (s[k] && !o.bd.includes(s[k])) o.bd.push(s[k]);
+        if (!s.stat_energy_to) for (const k of ['stat_energy_from_grid', 'stat_energy_from_solar']) if (s[k] && !o.bc.includes(s[k])) o.bc.push(s[k]);
       }
     }
     o.devices = (p?.device_consumption || []).map((d) => ({ stat: d.stat_consumption, name: d.name }));
