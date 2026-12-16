@@ -374,7 +374,9 @@ class DemoHass {
     const P = this.P;
     switch (m.type) {
       case 'history/history_during_period': {
-        const A = this.sim(new Date(), true), i = Math.floor(this.minute / STEP), start = startOfDay(new Date()).getTime() / 1000;
+        const day = startOfDay(m.start_time ? new Date(m.start_time) : new Date()), isToday = dayKey(day) === dayKey(new Date());
+        if (day > new Date() || day < addDays(startOfDay(new Date()), -400)) return {};
+        const A = this.sim(day, isToday), i = isToday ? Math.floor(this.minute / STEP) : N - 1, start = day.getTime() / 1000;
         const f = {
           [`sensor.${P}pv_power`]: A.pv, [`sensor.${P}load_power`]: A.load, [`sensor.${P}grid_power`]: A.grid, [`sensor.${P}external_power`]: A.grid,
           [`sensor.${P}battery_power`]: this.battery ? A.batt : null, [`sensor.${P}battery`]: this.battery ? A.soc : null,

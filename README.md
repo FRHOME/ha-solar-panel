@@ -61,11 +61,11 @@ Copier `dist/solar-panel.js` dans `/config/www/solar-panel/` et utiliser `module
 |---|---|
 | Flux en temps réel | Solaire, réseau, maison, batterie, port GEN et consommateurs suivis. La vitesse d'animation suit la puissance, avec une alerte « réseau coupé ». |
 | Aujourd'hui | Production comparée à la prévision et à ce qu'il reste, conso, autoconsommation, autoproduction, réseau, gain en € |
-| Courbe du jour | Production, prévision Helios, conso, soutirage, injection, détail par MPPT. Courbe SoC séparée, infobulle au survol, tableau horaire. |
+| Courbe du jour | Production, prévision, conso, soutirage, injection. Zoom et déplacement (souris, trackpad, pincement, clavier, vue d’ensemble), autres jours au calendrier, bouton Direct. Courbe SoC séparée, infobulle, tableau horaire. |
 | Champ PV | Toiture dessinée (rangées × colonnes, paysage ou portrait) avec la puissance par panneau. Pour chaque MPPT : V, A, % de la crête. Rendement en kWh/kWc et pic du jour. |
 | Batterie | SoC, charge et décharge, autonomie estimée, V, A, température, BMS, cycles, rendement. **Masquée s'il n'y a pas de batterie.** |
 | État & alertes | État, alarme et défaut Deye, réseau, températures, BMS. Écart entre MPPT (ombrage), tension proche des 500 V, pleine puissance, entités indisponibles. |
-| Historique | Statistiques du **tableau Énergie** par jour, semaine, mois ou année, avec navigation. Barres empilées Production / Consommation, totaux, comparaison avec la période précédente. |
+| Historique | Statistiques du **tableau Énergie** par jour, semaine, mois ou année, avec navigation. Production et consommation côte à côte sur le même graphique (ou séparément), totaux, comparaison avec la période précédente. |
 | Prévision | Aujourd'hui, demain, 7 jours, **meilleure fenêtre solaire de N heures** (utile pour programmer les chauffe-eau). |
 | Bilan du jour | Où part la production, d'où vient la conso |
 | Consommateurs suivis | Chauffe-eau, clim… En lecture seule : état, puissance, énergie du jour, part couverte par le solaire. |

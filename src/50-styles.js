@@ -105,7 +105,29 @@ main { padding:18px 24px 40px; display:grid; gap:16px; grid-template-columns: re
 .tip i { width:8px; height:8px; border-radius:2px; display:inline-block; margin-right:6px; }
 .subchart-title { font-size:12px; color:var(--muted); margin:8px 0 2px; }
 details.data { margin-top:10px; font-size:12px; color:var(--text-2); }
-details.data summary { cursor:pointer; color:var(--muted); }
+details.data summary { cursor:pointer; color:var(--muted); padding:4px 0; }
+details.data tr.total td { font-weight:650; color:var(--text); border-top:1px solid var(--border); }
+.tscroll { overflow-x:auto; }
+.daynav { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.datepick { position:relative; display:inline-flex; }
+.datepick input { position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none; border:0; padding:0; }
+.btn.live .dot { width:8px; height:8px; border-radius:50%; background:var(--muted); }
+.btn.live.on { color:var(--text); }
+.btn.live.on .dot { background:var(--crit); animation:livepulse 2s ease-in-out infinite; }
+@keyframes livepulse { 50% { opacity:.3; } }
+@media (prefers-reduced-motion: reduce) { .btn.live.on .dot { animation:none; } }
+.zoombar { display:flex; gap:4px; }
+.zoombar .btn { min-width:34px; justify-content:center; }
+#dayWrap { touch-action:pan-y; user-select:none; -webkit-user-select:none; cursor:crosshair; outline:none; border-radius:8px; }
+#dayWrap.pan { cursor:grab; } #dayWrap.panning { cursor:grabbing; }
+#dayWrap:focus-visible { box-shadow:0 0 0 2px var(--accent); }
+#dayNav { touch-action:none; user-select:none; -webkit-user-select:none; cursor:pointer; margin-top:6px; }
+#dayNav svg { display:block; width:100%; }
+.dayinfo { display:flex; justify-content:space-between; gap:4px 16px; flex-wrap:wrap; font-size:12px; color:var(--text-2); margin-top:6px; }
+.dayinfo b { color:var(--text); font-weight:600; }
+.dayempty { position:absolute; top:40%; left:0; right:0; text-align:center; color:var(--muted); font-size:13px; pointer-events:none; }
+.dayhint { position:absolute; left:50%; top:45%; transform:translate(-50%,-50%); background:var(--surface-2); border:1px solid var(--border); padding:7px 12px; border-radius:9px; font-size:12.5px; opacity:0; transition:opacity .2s; pointer-events:none; box-shadow:var(--shadow); }
+.dayhint.show { opacity:1; }
 table { border-collapse:collapse; width:100%; }
 th, td { text-align:right; padding:5px 8px; border-bottom:1px solid var(--grid-line); font-size:12.5px; }
 th { color:var(--muted); font-weight:500; }

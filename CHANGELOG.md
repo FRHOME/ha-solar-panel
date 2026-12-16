@@ -2,6 +2,19 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 2.5.0 — 2026-12-16
+
+- **Tableau heure par heure réparé** : il se refermait tout seul à chaque rafraîchissement (l'ouvrir agrandit la carte, ce qui relançait un rendu complet). Il reste ouvert, défile horizontalement sur mobile et a une ligne de total.
+- **Courbe du jour navigable** : zoom de la journée entière jusqu'à 20 minutes, avec des graduations et une échelle de puissance qui s'adaptent à la plage affichée.
+  - Souris : glisser pour sélectionner une plage et zoomer, glisser pour se déplacer une fois zoomé (Maj + glisser pour une nouvelle plage), Ctrl/⌘ + molette pour zoomer sous le curseur, défilement horizontal du trackpad pour se déplacer, double-clic pour revenir à la journée entière.
+  - Tactile : pincer pour zoomer et se déplacer, un doigt pour lire les valeurs, double-tap pour tout afficher. Le défilement vertical de la page reste possible.
+  - Vue d'ensemble sous la courbe : glisser la fenêtre pour se déplacer, ses bords pour zoomer, ou tracer une plage.
+  - Clavier : flèches, + / −, 0, Page préc./suiv. pour changer de jour. Boutons − / + / ⤢ animés.
+  - Points sur les courbes au survol, et résumé de la plage affichée (production, conso, soutirage, injection, pic).
+- **Autres jours** : jour précédent / suivant et choix au calendrier. Le zoom est conservé d'un jour à l'autre pour comparer la même plage. Si le recorder a purgé le détail 5 min, la courbe utilise les moyennes horaires des statistiques longue durée (signalé « résolution horaire »). Bouton **Direct** pour revenir à aujourd'hui sur la journée entière.
+- **Courbe par MPPT retirée** de la courbe du jour (le détail par MPPT reste dans la carte Champ PV).
+- **Historique « Les deux »** (par défaut) : production et consommation sur le même graphique, une barre de chaque par période. La base commune (solaire autoconsommé) a la même hauteur dans les deux barres.
+
 ## 2.4.0 — 2026-12-16
 
 - **Commande « Compteur externe »** : sur le SG06 c'est une liste (Disabled / Enabled / Generator) et non un interrupteur. Elle est maintenant détectée et affichée comme une liste ; les anciens profils (interrupteur) restent reconnus. Le widget de chaque commande suit désormais le type réel de l'entité associée.

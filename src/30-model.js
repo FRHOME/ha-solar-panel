@@ -8,6 +8,7 @@ class Model {
     this.cfg = normalizeConfig({});
     this.hass = null;
     this.series = null;          // séries 5 min du jour (W / %)
+    this.dayCache = new Map();   // journées passées déjà chargées
     this.prefs = null;           // préférences du tableau Énergie
     this.ep = null;              // préférences analysées
     this.fcHours = null;         // prévision horaire [{t, wh, dur}]
@@ -18,7 +19,7 @@ class Model {
     this.nowFn = null;           // horloge simulée (démo)
   }
   now() { return this.nowFn ? this.nowFn() : new Date(); }
-  configure(cfg) { this.cfg = cfg; this.series = null; this.statsCache.clear(); this._t = { hist: 0, fc: 0, prefs: 0 }; }
+  configure(cfg) { this.cfg = cfg; this.series = null; this.dayCache = new Map(); this.statsCache.clear(); this._t = { hist: 0, fc: 0, prefs: 0 }; }
   setHass(h) { this.hass = h; }
 
   /* ------------------------------ Accès ------------------------------ */
@@ -278,62 +279,112 @@ class Model {
     return o;
   }
 
-  async loadHistory() {
-    if (this._busy.hist) return;
+  _seriesRefs() {
     const want = {
       pv: this.ref('pv_power'), load: this.ref('load_power'), grid: this.ref(this.gridKey()),
       batt: this.ref('battery_power'), soc: this.ref('battery_soc'),
     };
     for (let i = 1; i <= this.cfg.install.mppt_count; i++) want[`s${i}`] = this.ref(`pv${i}_power`);
-    const ents = Object.entries(want).filter(([, r]) => r && !r.includes('|'));
-    if (!ents.length) { this.series = { pv: [], load: [], grid: [], batt: [], soc: [] }; return; }
+    return Object.entries(want).filter(([, r]) => r && !r.includes('|'));
+  }
+
+  /* Séries 5 min d'une journée (len points depuis start). Historique détaillé du recorder,
+     sinon (jour purgé du recorder) moyennes horaires des statistiques longue durée. */
+  async _fetchSeries(ents, start, len, hourlyFallback = false) {
+    const end = addDays(start, 1);
+    const ids = [...new Set(ents.map(([, r]) => r))];
+    const res = await this.hass.callWS({
+      type: 'history/history_during_period', start_time: start.toISOString(), end_time: end.toISOString(), entity_ids: ids,
+      minimal_response: true, no_attributes: true, significant_changes_only: false,
+    });
+    const scaleOf = (ref, kind) => { const u = this.hass.states[ref]?.attributes?.unit_of_measurement; return UNIT_SCALE[kind]?.[u] ?? 1; };
+    const conv = (k, r, unitScaled = true) => {
+      const sc = unitScaled ? scaleOf(r, k === 'soc' ? 'percent' : 'power') : 1;
+      const sign = k === 'grid' ? this.gridSign() : k === 'batt' ? this.battSign() : 1;
+      return (v) => v * sc * sign;
+    };
+    const bucket = (id, cv) => {
+      const acc = Array.from({ length: len }, () => []);
+      let first = null;
+      for (const r of res?.[id] || []) {
+        const v = parseFloat(r.s);
+        if (Number.isNaN(v)) continue;
+        const ts = r.lu ?? r.lc ?? r.last_updated;
+        const t = typeof ts === 'number' ? new Date(ts * 1000) : new Date(ts);
+        const i = Math.floor((t - start) / 60000 / STEP);
+        if (i < 0) { first = v; continue; }
+        if (i >= len) continue;
+        acc[i].push(cv(v));
+      }
+      const out = [];
+      let last = first != null ? cv(first) : null;
+      for (const a of acc) { if (a.length) last = a.reduce((s, x) => s + x, 0) / a.length; out.push(last); }
+      return out;
+    };
+    const S = { res: '5min' };
+    for (const [k, r] of ents) S[k] = bucket(r, conv(k, r));
+    const empty = (a) => !a || !a.some(ok);
+    if (hourlyFallback && empty(S.pv) && empty(S.load) && empty(S.grid)) {
+      try {
+        const st = await this.hass.callWS({
+          type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: end.toISOString(),
+          statistic_ids: ids, period: 'hour', types: ['mean'], units: { power: 'W' },
+        });
+        let any = false;
+        for (const [k, r] of ents) {
+          const rows = st?.[r] || [];
+          if (!rows.length) continue;
+          const cv = conv(k, r, k === 'soc'), a = Array(len).fill(null);
+          for (const row of rows) {
+            if (!ok(row.mean)) continue;
+            const t0 = typeof row.start === 'number' ? row.start : Date.parse(row.start);
+            const i0 = Math.floor((t0 - start) / 60000 / STEP);
+            for (let j = 0; j < 60 / STEP; j++) if (i0 + j >= 0 && i0 + j < len) a[i0 + j] = cv(row.mean);
+          }
+          S[k] = a; any = true;
+        }
+        if (any) S.res = 'hour';
+      } catch (e) { /* statistiques indisponibles */ }
+    }
+    const z = () => Array(len).fill(null);
+    S.strings = [];
+    for (let i = 1; i <= this.cfg.install.mppt_count; i++) S.strings.push(S[`s${i}`] || z());
+    if (empty(S.pv) && S.strings.some((a) => a.some(ok))) S.pv = Array.from({ length: len }, (_, i) => sum(S.strings.map((a) => a[i])));
+    S.pv = S.pv || z(); S.grid = S.grid || z(); S.batt = S.batt || z(); S.soc = S.soc || z();
+    if (!S.load) S.load = S.pv.map((p, i) => (ok(p) && ok(S.grid[i]) ? p + S.grid[i] + (S.batt[i] || 0) : null));
+    S.len = len;
+    return S;
+  }
+
+  async loadHistory() {
+    if (this._busy.hist) return;
+    const ents = this._seriesRefs();
+    if (!ents.length) { this.series = { pv: [], load: [], grid: [], batt: [], soc: [], strings: [], len: 0 }; return; }
     this._busy.hist = true;
     try {
-      const start = startOfDay(new Date());
-      const ids = [...new Set(ents.map(([, r]) => r))];
-      const res = await this.hass.callWS({
-        type: 'history/history_during_period', start_time: start.toISOString(), entity_ids: ids,
-        minimal_response: true, no_attributes: true, significant_changes_only: false,
-      });
       const nowIdx = clamp(Math.floor(minuteOfDay(this.now()) / STEP), 0, N - 1);
-      const bucket = (id, conv) => {
-        const acc = Array.from({ length: nowIdx + 1 }, () => []);
-        let first = null;
-        for (const r of res[id] || []) {
-          const v = parseFloat(r.s);
-          if (Number.isNaN(v)) continue;
-          const ts = r.lu ?? r.lc ?? r.last_updated;
-          const t = typeof ts === 'number' ? new Date(ts * 1000) : new Date(ts);
-          const i = Math.floor((t - start) / 60000 / STEP);
-          if (i < 0) { first = v; continue; }
-          if (i > nowIdx) continue;
-          acc[i].push(conv(v));
-        }
-        const out = [];
-        let last = first != null ? conv(first) : null;
-        for (const a of acc) { if (a.length) last = a.reduce((s, x) => s + x, 0) / a.length; out.push(last); }
-        return out;
-      };
-      const scaleOf = (ref, kind) => { const u = this.hass.states[ref]?.attributes?.unit_of_measurement; return UNIT_SCALE[kind]?.[u] ?? 1; };
-      const S = {};
-      for (const [k, r] of ents) {
-        const kind = k === 'soc' ? 'percent' : 'power';
-        const sc = scaleOf(r, kind);
-        const sign = k === 'grid' ? this.gridSign() : k === 'batt' ? this.battSign() : 1;
-        S[k] = bucket(r, (v) => v * sc * sign);
-      }
-      const len = nowIdx + 1;
-      const z = () => Array(len).fill(null);
-      S.strings = [];
-      for (let i = 1; i <= this.cfg.install.mppt_count; i++) S.strings.push(S[`s${i}`] || z());
-      if (!S.pv && S.strings.some((a) => a.some(ok))) S.pv = Array.from({ length: len }, (_, i) => sum(S.strings.map((a) => a[i])));
-      S.pv = S.pv || z(); S.grid = S.grid || z(); S.batt = S.batt || z(); S.soc = S.soc || z();
-      if (!S.load) S.load = S.pv.map((p, i) => (ok(p) && ok(S.grid[i]) ? p + S.grid[i] + (S.batt[i] || 0) : null));
-      this.series = S;
+      this.series = await this._fetchSeries(ents, startOfDay(this.now()), nowIdx + 1);
       this.onChange?.('history');
     } catch (e) {
       console.warn('[solar-panel] historique indisponible', e);
     } finally { this._busy.hist = false; }
+  }
+
+  /* Journée passée complète (mise en cache : elle ne change plus). */
+  async loadDay(date) {
+    const d = startOfDay(date), k = dayKey(d);
+    if (this.dayCache.has(k)) return this.dayCache.get(k);
+    const ents = this._seriesRefs();
+    const S = ents.length ? await this._fetchSeries(ents, d, N, true) : { pv: [], load: [], grid: [], batt: [], soc: [], strings: [], len: 0 };
+    if (this.dayCache.size > 20) this.dayCache.delete(this.dayCache.keys().next().value);
+    this.dayCache.set(k, S);
+    return S;
+  }
+
+  /* Courbe de prévision (W au milieu de chaque pas) pour une journée donnée. */
+  fcCurve(date) {
+    const k = dayKey(date);
+    return (this.fcHours || []).filter((x) => dayKey(x.t) === k).map((x) => ({ m: minuteOfDay(x.t) + (x.dur * 60) / 2, w: x.wh / x.dur }));
   }
 
   async loadForecast() {

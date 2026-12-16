@@ -40,6 +40,81 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     check(await sp.locator('#card-flow svg').count() === 1, 'démo : carte flux rendue');
     check(!/—/.test(await sp.locator('#v-pv').textContent()), 'démo : puissance PV affichée');
     check(await sp.locator('#dayChart path').count() > 3, 'démo : courbe du jour tracée');
+    // Courbe du jour : tableau horaire, zoom, navigation, autres jours, direct
+    {
+      const det = sp.locator('#dayTable');
+      await sp.locator('#dayTable summary').click();
+      await page.setViewportSize({ width: 1500, height: 1200 }); await page.waitForTimeout(400);
+      await page.evaluate(() => { const p = document.querySelector('solar-panel'); p._sig = {}; p._render(); });
+      await page.waitForTimeout(300);
+      check(await det.evaluate((e) => e.open) && await sp.locator('#dayTable tbody tr').count() > 5, 'courbe : le tableau heure par heure reste ouvert après un nouveau rendu');
+      check(/Total/.test(await det.textContent()), 'courbe : ligne de total dans le tableau horaire');
+      check(!/Par MPPT/.test(await sp.locator('#cb-day').textContent()), 'courbe : plus de courbe par MPPT');
+      const view = () => page.evaluate(() => document.querySelector('solar-panel').ui.view);
+      await sp.locator('[data-act="day-zoom"][data-z="in"]').click(); await page.waitForTimeout(400);
+      let v = await view();
+      check(Math.round(v.b - v.a) === 720, `courbe : bouton + zoome sur 12 h (${Math.round(v.b - v.a)} min)`);
+      await sp.locator('[data-act="day-zoom"][data-z="reset"]').click(); await page.waitForTimeout(400);
+      const box = await sp.locator('#dayChart svg').boundingBox();
+      // sélection à la souris : de 25 % à 50 % de la largeur du tracé
+      const x0 = box.x + box.width * 0.3, x1 = box.x + box.width * 0.55, ym = box.y + box.height / 2;
+      await page.mouse.move(x0, ym); await page.mouse.down(); await page.mouse.move((x0 + x1) / 2, ym, { steps: 4 }); await page.mouse.move(x1, ym, { steps: 4 }); await page.mouse.up();
+      await page.waitForTimeout(400);
+      v = await view();
+      check(v.a > 300 && v.b < 900 && v.b - v.a > 200, `courbe : glisser sélectionne une plage et zoome (${Math.round(v.a)}–${Math.round(v.b)})`);
+      check(/production/.test(await sp.locator('#dayInfo').textContent()) && /–/.test(await sp.locator('#dayInfo b').first().textContent()), 'courbe : résumé de la plage affichée');
+      // déplacement à la souris quand on est zoomé
+      const a0 = v.a;
+      await page.mouse.move(box.x + box.width * 0.5, ym); await page.mouse.down(); await page.mouse.move(box.x + box.width * 0.7, ym, { steps: 5 }); await page.mouse.up();
+      await page.waitForTimeout(200);
+      v = await view();
+      check(v.a < a0 - 20, `courbe : glisser déplace la vue zoomée (${Math.round(a0)} → ${Math.round(v.a)})`);
+      // Ctrl + molette
+      const span0 = v.b - v.a;
+      await page.evaluate(([x, y]) => { const sv = document.querySelector('solar-panel').shadowRoot.querySelector('#dayChart svg'); sv.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, ctrlKey: true, clientX: x, clientY: y, bubbles: true, composed: true, cancelable: true })); }, [box.x + box.width * 0.5, ym]);
+      await page.waitForTimeout(200);
+      v = await view();
+      check(v.b - v.a > span0 * 1.2, `courbe : Ctrl + molette dézoome (${Math.round(span0)} → ${Math.round(v.b - v.a)} min)`);
+      // vue d'ensemble : glisser la fenêtre
+      const nb = await sp.locator('#dayNav svg').boundingBox();
+      const before = await view();
+      await page.mouse.move(nb.x + nb.width * (((before.a + before.b) / 2) / 1440) * 0.96 + nb.width * 0.03, nb.y + nb.height / 2);
+      await page.mouse.down(); await page.mouse.move(nb.x + nb.width * 0.2, nb.y + nb.height / 2, { steps: 5 }); await page.mouse.up();
+      await page.waitForTimeout(200);
+      const after = await view();
+      check(Math.abs((after.b - after.a) - (before.b - before.a)) < 1 && after.a < before.a, `vue d’ensemble : la fenêtre se déplace sans changer le zoom (${Math.round(before.a)} → ${Math.round(after.a)})`);
+      // pincement tactile (événements pointer simulés)
+      await page.evaluate(() => {
+        const p = document.querySelector('solar-panel'), w = p.shadowRoot.querySelector('#dayWrap'), r = w.querySelector('svg').getBoundingClientRect();
+        p.ui.view = { a: 0, b: 1440 }; p._drawDay();
+        const ev = (t, id, x) => w.dispatchEvent(new PointerEvent(t, { pointerId: id, pointerType: 'touch', clientX: x, clientY: r.top + 100, bubbles: true, composed: true, isPrimary: id === 1 }));
+        const c = r.left + r.width / 2;
+        ev('pointerdown', 1, c - 40); ev('pointerdown', 2, c + 40);
+        for (let k = 1; k <= 5; k++) { ev('pointermove', 1, c - 40 - k * 30); ev('pointermove', 2, c + 40 + k * 30); }
+        ev('pointerup', 1, c - 190); ev('pointerup', 2, c + 190);
+      });
+      await page.waitForTimeout(200);
+      v = await view();
+      check(v.b - v.a < 500 && v.b - v.a > 200, `tactile : pincer zoome (${Math.round(v.b - v.a)} min visibles)`);
+      // autre jour puis retour en direct
+      await sp.locator('[data-act="day-nav"][data-d="-1"]').click();
+      await page.waitForTimeout(800);
+      const lbl = await sp.locator('[data-act="day-pick"]').textContent();
+      check(!/Aujourd/.test(lbl) && await sp.locator('#dayChart path').count() > 2, `courbe : jour précédent chargé (${lbl.trim()})`);
+      check(await sp.locator('[data-act="day-live"]:not(.on)').count() === 1, 'courbe : bouton Direct proposé sur un autre jour');
+      const loadedFull = await page.evaluate(() => document.querySelector('solar-panel')._day.S.len);
+      check(loadedFull === 288, `courbe : journée passée complète (${loadedFull} points)`);
+      await page.evaluate(() => { const i = document.querySelector('solar-panel').shadowRoot.querySelector('#dayDate'); i.value = '2026-01-15'; i.dispatchEvent(new Event('change', { bubbles: true })); });
+      await page.waitForTimeout(800);
+      check(/15 janvier/.test(await sp.locator('[data-act="day-pick"]').textContent()), 'courbe : date choisie au calendrier');
+      await sp.locator('[data-act="day-live"]').click(); await page.waitForTimeout(500);
+      v = await view();
+      check(/Aujourd/.test(await sp.locator('[data-act="day-pick"]').textContent()) && v.a === 0 && v.b === 1440 && await sp.locator('[data-act="day-live"].on').count() === 1, 'courbe : retour en direct sur la journée entière');
+      // historique : production et consommation sur le même graphique
+      check(await sp.locator('#cb-history [data-act="hm"][data-m="both"].on').count() === 1, 'historique : « Les deux » par défaut');
+      check(/gauche : production/.test(await sp.locator('#cb-history').textContent()), 'historique : légende production / consommation');
+      await page.screenshot({ path: path.join(OUT, 'demo-day-zoom.png') });
+    }
     const strRows = await sp.locator('#cb-roof .str').count();
     check(strRows === 2, `démo : champ PV avec 2 strings affichés sur 3 MPPT (${strRows})`);
     check(/MPPT 2/.test(await sp.locator('#cb-roof').textContent()) && /MPPT 3/.test(await sp.locator('#cb-roof').textContent()), 'démo : strings sur les MPPT 2 et 3');

@@ -21,64 +21,101 @@ const ICON = {
 const LOAD_ICONS = { heater: 'Chauffe-eau', ac: 'Climatisation', ev: 'Véhicule électrique', pump: 'Pompe / piscine', plug: 'Prise / appareil', bolt: 'Autre' };
 const icon = (name, size = 20, sw = 1.8) => `<svg width="${size}" height="${size}" viewBox="-14 -14 28 28" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${ICON[name] || ICON.bolt}</svg>`;
 
-function pathOf(arr, x, y) {
+/* Tracés limités à la plage visible [a, b] (minutes), avec un point de marge de chaque côté. */
+function pathOf(arr, x, y, a = 0, b = 1440) {
   let d = '', pen = false;
-  arr.forEach((v, i) => {
-    if (!ok(v)) { pen = false; return; }
+  const i0 = Math.max(0, Math.floor(a / STEP) - 1), i1 = Math.min((arr?.length || 0) - 1, Math.ceil(b / STEP) + 1);
+  for (let i = i0; i <= i1; i++) {
+    const v = arr[i];
+    if (!ok(v)) { pen = false; continue; }
     d += `${pen ? 'L' : 'M'}${x(i * STEP + STEP / 2).toFixed(1)},${y(v).toFixed(1)}`; pen = true;
-  });
+  }
   return d;
 }
-function areaOf(arr, x, y) {
+function areaOf(arr, x, y, a = 0, b = 1440) {
   if (!arr?.length) return '';
-  const pts = arr.map((v, i) => `${x(i * STEP + STEP / 2).toFixed(1)},${y(ok(v) ? Math.max(0, v) : 0).toFixed(1)}`);
-  return `M${x(STEP / 2).toFixed(1)},${y(0).toFixed(1)}L${pts.join('L')}L${x((arr.length - 1) * STEP + STEP / 2).toFixed(1)},${y(0).toFixed(1)}Z`;
+  const i0 = Math.max(0, Math.floor(a / STEP) - 1), i1 = Math.min(arr.length - 1, Math.ceil(b / STEP) + 1);
+  if (i1 < i0) return '';
+  const pts = [];
+  for (let i = i0; i <= i1; i++) pts.push(`${x(i * STEP + STEP / 2).toFixed(1)},${y(ok(arr[i]) ? Math.max(0, arr[i]) : 0).toFixed(1)}`);
+  return `M${x(i0 * STEP + STEP / 2).toFixed(1)},${y(0).toFixed(1)}L${pts.join('L')}L${x(i1 * STEP + STEP / 2).toFixed(1)},${y(0).toFixed(1)}Z`;
 }
+/* Graduations horaires adaptées au zoom (au moins ~64 px entre deux étiquettes). */
+function timeTicks(a, b, pw) {
+  const span = b - a;
+  const step = [5, 10, 15, 30, 60, 120, 180, 240, 360].find((st) => (pw * st) / span >= 64) || 360;
+  const out = [];
+  for (let m = Math.ceil(a / step) * step; m <= b + 1e-6; m += step) out.push({ m, l: step < 60 || m % 60 ? fmtHM(m) : `${Math.floor(m / 60)}h` });
+  return out;
+}
+const DAY_GEO = { H: 250, ml: 44, mr: 12, mt: 18, mb: 24 };
 
-/* Courbe du jour : une seule échelle (kW) */
-function dayChartSVG({ w, S, fc, minute, tg, mppts, sun }) {
-  const H = 250, ml = 44, mr = 12, mt = 18, mb = 24, pw = w - ml - mr, ph = H - mt - mb;
+/* Courbe d'une journée : une seule échelle (kW), recalée sur la plage visible [a, b]. */
+function dayChartSVG({ w, S, fc, minute, tg, sun, a = 0, b = 1440, sel }) {
+  const { H, ml, mr, mt, mb } = DAY_GEO, pw = w - ml - mr, ph = H - mt - mb;
   const imp = (S.grid || []).map((v) => (ok(v) ? Math.max(0, v) : null));
   const exp = (S.grid || []).map((v) => (ok(v) ? Math.max(0, -v) : null));
+  const i0 = Math.max(0, Math.floor(a / STEP)), i1 = Math.ceil(b / STEP);
   const vis = [];
-  if (tg.pv && !tg.strings) vis.push(...S.pv.filter(ok));
-  if (tg.strings) (S.strings || []).forEach((a, k) => { if (mppts[k]?.panels !== 0) vis.push(...a.filter(ok)); });
-  if (tg.load) vis.push(...S.load.filter(ok));
-  if (tg.forecast) vis.push(...fc.map((p) => p.w));
-  if (tg.import) vis.push(...imp.filter(ok));
-  if (tg.export) vis.push(...exp.filter(ok));
-  const ax = niceAxis((Math.max(800, ...vis) / 1000) * 1.06);
-  const x = (m) => ml + (m / 1440) * pw;
+  const take = (arr) => { for (let i = i0; i <= i1 && i < (arr?.length || 0); i++) if (ok(arr[i])) vis.push(arr[i]); };
+  if (tg.pv) take(S.pv);
+  if (tg.load) take(S.load);
+  if (tg.forecast) fc.forEach((p) => { if (p.m >= a - 60 && p.m <= b + 60) vis.push(p.w); });
+  if (tg.import) take(imp);
+  if (tg.export) take(exp);
+  const ax = niceAxis((Math.max(400, ...vis) / 1000) * 1.06);
+  const x = (m) => ml + ((m - a) / (b - a)) * pw;
   const y = (wv) => mt + ph - (wv / 1000 / ax.max) * ph;
   let g = '';
   for (let v = 0; v <= ax.max + 1e-9; v += ax.step) g += `<line class="gridl" x1="${ml}" x2="${w - mr}" y1="${y(v * 1000)}" y2="${y(v * 1000)}"/><text x="${ml - 8}" y="${y(v * 1000) + 4}" text-anchor="end">${nf1.format(v).replace(/,0$/, '')}</text>`;
-  let xt = '';
-  for (let h = 0; h <= 24; h += 3) xt += `<text x="${x(h * 60)}" y="${H - 6}" text-anchor="middle">${h}h</text>`;
+  const xt = timeTicks(a, b, pw).map((t) => { const xx = x(t.m), an = xx < ml + 16 ? 'start' : xx > w - mr - 16 ? 'end' : 'middle'; return `<text x="${xx.toFixed(1)}" y="${H - 6}" text-anchor="${an}">${t.l}</text>`; }).join('');
   const band = sun ? `<rect x="${x(sun.sr)}" y="${mt}" width="${Math.max(0, x(sun.ss) - x(sun.sr))}" height="${ph}" fill="var(--solar)" opacity=".045"/>` : '';
-  const fcPath = fc.length ? 'M' + fc.map((p) => `${x(p.m).toFixed(1)},${y(p.w).toFixed(1)}`).join('L') : '';
+  const fcPts = fc.filter((p) => p.m >= a - 90 && p.m <= b + 90);
+  const fcPath = fcPts.length ? 'M' + fcPts.map((p) => `${x(p.m).toFixed(1)},${y(p.w).toFixed(1)}`).join('L') : '';
   const parts = [];
-  if (tg.pv && !tg.strings) parts.push(`<path d="${areaOf(S.pv, x, y)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y)}" fill="none" stroke="var(--solar)" stroke-width="2" stroke-linejoin="round"/>`);
-  if (tg.strings) (S.strings || []).forEach((a, k) => mppts[k]?.panels !== 0 && parts.push(`<path d="${pathOf(a, x, y)}" fill="none" stroke="${mppts[k]?.color || 'var(--solar)'}" stroke-width="2" stroke-linejoin="round"/>`));
+  if (tg.pv) parts.push(`<path d="${areaOf(S.pv, x, y, a, b)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y, a, b)}" fill="none" stroke="var(--solar)" stroke-width="2" stroke-linejoin="round"/>`);
   if (tg.forecast && fcPath) parts.push(`<path d="${fcPath}" fill="none" stroke="var(--solar)" stroke-width="1.6" stroke-dasharray="5 4" opacity=".9"/>`);
-  if (tg.import) parts.push(`<path d="${pathOf(imp, x, y)}" fill="none" stroke="var(--gridc)" stroke-width="2"/>`);
-  if (tg.export) parts.push(`<path d="${pathOf(exp, x, y)}" fill="none" stroke="var(--gridc)" stroke-width="2" stroke-dasharray="2 3"/>`);
-  if (tg.load) parts.push(`<path d="${pathOf(S.load, x, y)}" fill="none" stroke="var(--home)" stroke-width="2" stroke-linejoin="round"/>`);
-  const svg = `<svg viewBox="0 0 ${w} ${H}" height="${H}" role="img" aria-label="Puissances de la journée">
-    <g class="axis">${g}${xt}<text x="${ml - 8}" y="8" text-anchor="end">kW</text></g>${band}${parts.join('')}
-    <line class="nowline" x1="${x(minute)}" x2="${x(minute)}" y1="${mt}" y2="${mt + ph}"/>
-    <line class="cross" data-cross y1="${mt}" y2="${mt + ph}"/></svg>`;
-  return { svg, geo: { ml, pw, w } };
+  if (tg.import) parts.push(`<path d="${pathOf(imp, x, y, a, b)}" fill="none" stroke="var(--gridc)" stroke-width="2"/>`);
+  if (tg.export) parts.push(`<path d="${pathOf(exp, x, y, a, b)}" fill="none" stroke="var(--gridc)" stroke-width="2" stroke-dasharray="2 3"/>`);
+  if (tg.load) parts.push(`<path d="${pathOf(S.load, x, y, a, b)}" fill="none" stroke="var(--home)" stroke-width="2" stroke-linejoin="round"/>`);
+  const now = ok(minute) && minute >= a && minute <= b ? `<line class="nowline" x1="${x(minute)}" x2="${x(minute)}" y1="${mt}" y2="${mt + ph}"/>` : '';
+  const selR = sel ? `<rect x="${Math.min(x(sel[0]), x(sel[1]))}" y="${mt}" width="${Math.abs(x(sel[1]) - x(sel[0]))}" height="${ph}" fill="var(--text)" opacity=".08" stroke="var(--text-2)" stroke-dasharray="3 3"/>` : '';
+  const svg = `<svg viewBox="0 0 ${w} ${H}" height="${H}" role="img" aria-label="Puissances de la journée, de ${fmtHM(a)} à ${fmtHM(Math.min(b, 1439))}">
+    <defs><clipPath id="dayClip"><rect x="${ml}" y="0" width="${pw}" height="${H}"/></clipPath></defs>
+    <g class="axis">${g}${xt}<text x="${ml - 8}" y="8" text-anchor="end">kW</text></g>
+    <g clip-path="url(#dayClip)">${band}${parts.join('')}${now}${selR}</g>
+    <line class="cross" data-cross y1="${mt}" y2="${mt + ph}"/><g data-dots></g></svg>`;
+  return { svg, geo: { ml, pw, w, a, b, mt, ph, ymax: ax.max } };
 }
-function socSVG({ w, soc, minute, reserve }) {
-  const H = 78, ml = 44, mr = 12, mt = 6, ph = H - mt - 16, pw = w - ml - mr;
-  const x = (m) => ml + (m / 1440) * pw, y = (v) => mt + ph - (v / 100) * ph;
-  const pts = soc.map((v, i) => (ok(v) ? `${x(i * STEP + STEP / 2).toFixed(1)},${y(v).toFixed(1)}` : null)).filter(Boolean);
-  const first = pts[0]?.split(',')[0], last = pts[pts.length - 1]?.split(',')[0];
+/* Vue d'ensemble de la journée avec la fenêtre visible (glisser pour se déplacer). */
+const NAV_H = 38;
+function navSVG({ w, S, a, b, minute }) {
+  const ml = DAY_GEO.ml, mr = DAY_GEO.mr, pw = w - ml - mr, H = NAV_H, mt = 3, ph = H - 6;
+  const mx = Math.max(400, ...(S.pv || []).filter(ok), ...(S.load || []).filter(ok));
+  const x = (m) => ml + (m / 1440) * pw, y = (v) => mt + ph - (Math.max(0, v) / mx) * ph;
+  const xa = x(a), xb = x(b), full = a <= 0 && b >= 1440;
+  return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-hidden="true">
+    <rect x="${ml}" y="${mt}" width="${pw}" height="${ph}" rx="6" fill="var(--surface-2)"/>
+    <path d="${areaOf(S.pv, x, y)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y)}" fill="none" stroke="var(--solar)" stroke-width="1.2"/>
+    <path d="${pathOf(S.load, x, y)}" fill="none" stroke="var(--home)" stroke-width="1" opacity=".8"/>
+    ${ok(minute) ? `<line x1="${x(minute)}" x2="${x(minute)}" y1="${mt}" y2="${mt + ph}" stroke="var(--crit)" stroke-width="1.2"/>` : ''}
+    ${full ? '' : `<rect x="${ml}" y="${mt}" width="${Math.max(0, xa - ml)}" height="${ph}" fill="var(--surface)" opacity=".72"/><rect x="${xb}" y="${mt}" width="${Math.max(0, ml + pw - xb)}" height="${ph}" fill="var(--surface)" opacity=".72"/>`}
+    <rect data-nav="move" x="${xa}" y="${mt}" width="${Math.max(2, xb - xa)}" height="${ph}" rx="5" fill="${full ? 'transparent' : 'var(--text)'}" fill-opacity="${full ? 0 : 0.05}" stroke="var(--text-2)" stroke-width="1.4"/>
+    <rect data-nav="l" x="${xa - 5}" y="${mt + ph / 2 - 9}" width="10" height="18" rx="3" fill="var(--surface)" stroke="var(--text-2)" stroke-width="1.2"/>
+    <rect data-nav="r" x="${xb - 5}" y="${mt + ph / 2 - 9}" width="10" height="18" rx="3" fill="var(--surface)" stroke="var(--text-2)" stroke-width="1.2"/>
+  </svg>`;
+}
+function socSVG({ w, soc, minute, reserve, a = 0, b = 1440 }) {
+  const H = 78, ml = DAY_GEO.ml, mr = DAY_GEO.mr, mt = 6, ph = H - mt - 16, pw = w - ml - mr;
+  const x = (m) => ml + ((m - a) / (b - a)) * pw, y = (v) => mt + ph - (v / 100) * ph;
+  const line = pathOf(soc, x, y, a, b);
+  const area = line ? `${line}L${line.match(/([\d.]+),[\d.]+$/)?.[1] || ml},${y(0)}L${line.match(/^M([\d.]+)/)?.[1] || ml},${y(0)}Z` : '';
   return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-label="État de charge de la batterie">
+    <defs><clipPath id="socClip"><rect x="${ml}" y="0" width="${pw}" height="${H}"/></clipPath></defs>
     <g class="axis">${[0, 50, 100].map((v) => `<line class="gridl" x1="${ml}" x2="${w - mr}" y1="${y(v)}" y2="${y(v)}"/><text x="${ml - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join('')}</g>
     ${ok(reserve) ? `<line x1="${ml}" x2="${w - mr}" y1="${y(reserve)}" y2="${y(reserve)}" stroke="var(--serious)" stroke-dasharray="4 3" opacity=".7"/>` : ''}
-    ${pts.length ? `<path d="M${first},${y(0)}L${pts.join('L')}L${last},${y(0)}Z" fill="var(--battery-soft)"/><path d="M${pts.join('L')}" fill="none" stroke="var(--battery)" stroke-width="2"/>` : ''}
-    <line class="nowline" x1="${x(minute)}" x2="${x(minute)}" y1="${mt}" y2="${mt + ph}"/>
+    <g clip-path="url(#socClip)">${line && !/L.*M/.test(line) ? `<path d="${area}" fill="var(--battery-soft)"/>` : ''}${line ? `<path d="${line}" fill="none" stroke="var(--battery)" stroke-width="2"/>` : ''}
+    ${ok(minute) && minute >= a && minute <= b ? `<line class="nowline" x1="${x(minute)}" x2="${x(minute)}" y1="${mt}" y2="${mt + ph}"/>` : ''}</g>
     <line class="cross" data-cross y1="${mt}" y2="${mt + ph}"/></svg>`;
 }
 /* Barres arrondies (4 px) en haut, ancrées sur la ligne de base */
@@ -103,13 +140,22 @@ function forecastBarsSVG({ w, days }) {
   return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-label="Prévision de production"><line class="gridl" x1="${ml}" x2="${w - mr}" y1="${mt + ph}" y2="${mt + ph}"/>${bars}</svg>`;
 }
 const HIST_MODES = {
+  both: { label: 'Les deux', segs: [['direct', 'Solaire autoconsommé', 'var(--solar)'], ['exp', 'Injecté', 'var(--solar)', 0.4], ['bc', 'Vers la batterie', 'var(--battery)'], ['bd', 'Depuis la batterie', 'var(--battery)'], ['imp', 'Réseau', 'var(--gridc)']] },
   prod: { label: 'Production', segs: [['direct', 'Consommée sur place', 'var(--home)'], ['bc', 'Vers la batterie', 'var(--battery)'], ['exp', 'Injectée', 'var(--gridc)']] },
   cons: { label: 'Consommation', segs: [['direct', 'Solaire direct', 'var(--solar)'], ['bd', 'Batterie', 'var(--battery)'], ['imp', 'Réseau', 'var(--gridc)']] },
 };
+/* Mode « Les deux » : pour chaque période, barre Production (gauche) et barre Consommation (droite).
+   La base commune (solaire autoconsommé) a la même hauteur dans les deux barres. */
+const HIST_BOTH = {
+  prod: [['direct', 'var(--solar)', 1], ['bc', 'var(--battery)', 1], ['exp', 'var(--solar)', 0.4]],
+  cons: [['direct', 'var(--solar)', 1], ['bd', 'var(--battery)', 1], ['imp', 'var(--gridc)', 1]],
+};
 function histSVG({ w, buckets, mode, hasBattery }) {
   const H = 236, ml = 40, mr = 6, mt = 20, mb = 24, pw = w - ml - mr, ph = H - mt - mb;
-  const segs = HIST_MODES[mode].segs.filter(([k]) => hasBattery || (k !== 'bc' && k !== 'bd'));
-  const tot = buckets.map((b) => segs.reduce((s, [k]) => s + Math.max(0, b[k]), 0));
+  const noB = ([k]) => hasBattery || (k !== 'bc' && k !== 'bd');
+  const segs = HIST_MODES[mode].segs.filter(noB);
+  const stacks = mode === 'both' ? [HIST_BOTH.prod.filter(noB), HIST_BOTH.cons.filter(noB)] : [segs.map(([k, , c]) => [k, c, 1])];
+  const tot = buckets.map((b) => Math.max(...stacks.map((st) => st.reduce((s, [k]) => s + Math.max(0, b[k] || 0), 0))));
   const ax = niceAxis(Math.max(0.5, ...tot) * 1.05);
   const n = buckets.length, bw = pw / n, gap = Math.max(2, Math.min(10, bw * 0.28));
   const y = (v) => mt + ph - (v / ax.max) * ph;
@@ -119,16 +165,21 @@ function histSVG({ w, buckets, mode, hasBattery }) {
   let bars = '';
   buckets.forEach((b, i) => {
     const bx = ml + i * bw + gap / 2, bwi = Math.max(1, bw - gap);
-    let acc = 0;
-    const visible = segs.filter(([k]) => b[k] > 0.0005);
-    visible.forEach(([k, , col], j) => {
-      const v = Math.max(0, b[k]);
-      const y0 = y(acc), y1 = y(acc + v);
-      let h = y0 - y1 - (j > 0 ? 2 : 0);
-      if (h < 0.5) { acc += v; return; }
-      const top = j === visible.length - 1;
-      bars += top ? `<path d="${topRound(bx, y1, bwi, h)}" fill="${col}"/>` : `<rect x="${bx}" y="${y1}" width="${bwi}" height="${h}" fill="${col}"/>`;
-      acc += v;
+    const sw = stacks.length > 1 ? Math.max(1, (bwi - 2) / 2) : bwi;
+    stacks.forEach((st, si) => {
+      const sx = bx + si * (sw + 2);
+      let acc = 0;
+      const visible = st.filter(([k]) => b[k] > 0.0005);
+      visible.forEach(([k, col, op], j) => {
+        const v = Math.max(0, b[k]);
+        const y0 = y(acc), y1 = y(acc + v);
+        const h = y0 - y1 - (j > 0 ? 2 : 0);
+        if (h < 0.5) { acc += v; return; }
+        const top = j === visible.length - 1;
+        const fo = op < 1 ? ` fill-opacity="${op}"` : '';
+        bars += top ? `<path d="${topRound(sx, y1, sw, h, Math.min(4, sw / 2))}" fill="${col}"${fo}/>` : `<rect x="${sx}" y="${y1}" width="${sw}" height="${h}" fill="${col}"${fo}/>`;
+        acc += v;
+      });
     });
     if (i % every === 0 || n <= 12) bars += `<text x="${bx + bwi / 2}" y="${H - 6}" text-anchor="middle">${esc(b.label)}</text>`;
     bars += `<rect class="bar-hit" data-i="${i}" x="${ml + i * bw}" y="${mt}" width="${bw}" height="${ph}"/>`;
