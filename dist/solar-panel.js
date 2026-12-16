@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '2.3.0';
+const VERSION = '2.3.1';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -686,13 +686,14 @@ class Model {
     const tmax = Math.max(s.invTempAC ?? -99, s.invTempDC ?? -99);
     if (tmax > T.inverter_temp_warn) push('warn', `Onduleur chaud : ${nf0.format(tmax)} °C`, 'Vérifie la ventilation, la puissance peut être réduite (derating).');
     const act = s.mppts.filter((m) => m.panels > 0 && ok(m.w));
-    if (act.length >= 2 && act.every((m) => m.w > 150)) {
+    // Écart entre strings : dès que le meilleur produit vraiment (> 50 W par panneau), même si l'autre est presque à zéro
+    if (act.length >= 2 && Math.max(...act.map((m) => m.w / m.panels)) > 50) {
       const per = act.map((m) => m.w / m.panels);
       const mx = Math.max(...per), mn = Math.min(...per);
       const d = ((mx - mn) / mx) * 100;
       if (d > T.mismatch_pct) {
         const lo = act[per.indexOf(mn)];
-        push('warn', `Écart de ${nf0.format(d)} % entre MPPT`, `${lo.name} produit moins par panneau : ombrage, salissure, connecteur ou panneau défaillant ?`);
+        push('warn', `Écart de ${nf0.format(d)} % entre MPPT`, `${lo.name} produit ${nf0.format(lo.w)} W (${ok(lo.a) ? `${nf1.format(lo.a)} A` : '— A'}) : ombrage, salissure, connecteur ou panneau défaillant ? À comparer avec l'écran de l'onduleur.`);
       }
     }
     for (const m of s.mppts) if (ok(m.v) && m.v > I.max_dc_v * 0.95) push('crit', `Tension ${m.name} proche du maximum : ${nf0.format(m.v)} V`, `Maximum onduleur : ${I.max_dc_v} V.`);

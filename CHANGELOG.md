@@ -2,6 +2,10 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 2.3.1 — 2026-12-16
+
+- **Alerte d'écart entre MPPT** : elle se déclenche maintenant dès que le meilleur string produit plus de 50 W par panneau, même si l'autre est presque à zéro (avant, les deux devaient dépasser 150 W, ce qui masquait justement les gros écarts). Le détail indique la puissance et le courant du string faible. Cas réel : MPPT 2 à 118 W (0,5 A) contre 1 488 W (6,5 A) sur le MPPT 3.
+
 ## 2.3.0 — 2026-12-16
 
 Adaptations après la mise en service du **Deye SUN-8K-SG06LP1-EU-BM3** réel (ha-solarman, profil `deye_hybrid`, 3 MPPT, 165 entités).
