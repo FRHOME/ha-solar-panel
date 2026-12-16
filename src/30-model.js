@@ -489,7 +489,9 @@ class Model {
       }
     }
     const bd = strip(e.total_batt_discharge), bc = strip(e.total_batt_charge);
-    if (withBattery && bd && bc && !src.some((s) => s.type === 'battery' && s.stat_energy_from === bd)) {
+    // Batterie déjà présente, au format total ou par sens (HA 2026.12) : ne pas l'ajouter une seconde fois.
+    const battStats = (s) => ['stat_energy_from', 'stat_energy_to', 'stat_energy_from_grid', 'stat_energy_from_solar', 'stat_energy_to_home', 'stat_energy_to_grid'].map((k) => s[k]).filter(Boolean);
+    if (withBattery && bd && bc && !src.some((s) => s.type === 'battery' && battStats(s).some((x) => x === bd || x === bc))) {
       src.push({ type: 'battery', stat_energy_from: bd, stat_energy_to: bc });
       changes.push(`Batterie : ${bc} / ${bd}`);
     }

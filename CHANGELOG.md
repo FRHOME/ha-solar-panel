@@ -2,6 +2,11 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 2.2.3 — 2026-12-16
+
+- Ajout au tableau Énergie (⚙ → Énergie) : la batterie Deye n'est plus ajoutée une seconde fois si elle figure déjà dans le tableau Énergie au format par sens de Home Assistant 2026.12 (mêmes compteurs de charge ou de décharge).
+- Tests : ajout au tableau Énergie avec une batterie déjà mesurée par sens.
+
 ## 2.2.2 — 2026-12-16
 
 - Tableau Énergie : une batterie **mesurée par sens** (nouveauté de Home Assistant 2026.12 : `stat_energy_from_grid`, `stat_energy_from_solar`, `stat_energy_to_home`, `stat_energy_to_grid`, sans les totaux) est maintenant lue pour l'historique et le bilan (décharge = vers la maison + vers le réseau, charge = depuis le réseau + depuis le solaire). Les batteries mesurées en total fonctionnent comme avant.
