@@ -192,8 +192,10 @@ class DemoHass {
     const P = this.P;
     const src = [
       { type: 'solar', stat_energy_from: `sensor.${P}total_production`, config_entry_solar_forecast: ['demo_helios'] },
-      { type: 'grid', flow_from: [{ stat_energy_from: `sensor.${P}total_energy_import`, stat_cost: null, entity_energy_price: null, number_energy_price: 0.2016 }],
-        flow_to: [{ stat_energy_to: `sensor.${P}total_energy_export`, stat_compensation: null, entity_energy_price: null, number_energy_price: 0.04 }], cost_adjustment_day: 0 },
+      // Schéma du tableau Énergie de HA 2026 : réseau « à plat » avec ses prix, consommation de la maison mesurée
+      { type: 'grid', stat_energy_from: `sensor.${P}total_energy_import`, stat_energy_to: `sensor.${P}total_energy_export`, stat_rate: `sensor.${P}grid_power`,
+        stat_cost: null, stat_compensation: null, entity_energy_price: null, number_energy_price: 0.2016, entity_energy_price_export: null, number_energy_price_export: 0.04 },
+      { type: 'home', stat_energy_to: `sensor.${P}total_load_consumption`, stat_rate: `sensor.${P}load_power` },
     ];
     if (this.battery) src.push({ type: 'battery', stat_energy_from: `sensor.${P}total_battery_discharge`, stat_energy_to: `sensor.${P}total_battery_charge` });
     return { energy_sources: src, device_consumption: [{ stat_consumption: 'sensor.chauffe_eau_etage_energy' }, { stat_consumption: 'sensor.chauffe_eau_rdc_energy' }] };
@@ -268,7 +270,8 @@ class DemoHass {
     put(`sensor.${P}power`, Math.round(out), 'W'); put(`sensor.${P}output_voltage`, 230.1, 'V');
     put(`sensor.${P}output_l1_current`, r1(Math.abs(out) / 230), 'A'); put(`sensor.${P}output_frequency`, 50, 'Hz');
     put(`sensor.${P}power_losses`, Math.round(28 + Math.abs(out) * 0.03), 'W');
-    put(`sensor.${P}temperature`, r1(amb + 14 + pv / 260), '°C'); put(`sensor.${P}dc_temperature`, r1(amb + 11 + (pv + Math.abs(batt)) / 330), '°C');
+    put(`sensor.${P}temperature`, r1(amb + 14 + pv / 260), '°C'); // Sans batterie, le SG06 remonte une température DC aberrante (≈ −38 °C) : reproduit ici
+    put(`sensor.${P}dc_temperature`, this.battery ? r1(amb + 11 + (pv + Math.abs(batt)) / 330) : -38.5, '°C');
     put(`sensor.${P}device_rated_power`, 8000, 'W');
     put(`sensor.${P}device_state`, this.cs('switch.inverter') === 'off' ? 'Standby' : 'Normal');
     put(`sensor.${P}device_alarm`, 'OK'); put(`sensor.${P}device_fault`, 'OK');
@@ -286,6 +289,9 @@ class DemoHass {
     put(`sensor.${P}battery_capacity`, this.battery ? r1((soc / 100) * 10.24, 2) : 0, 'kWh');
     put(`sensor.${P}generator_power`, 0, 'W'); put(`sensor.${P}generator_voltage`, 0, 'V');
     st[`binary_sensor.${P}generator`] = { entity_id: `binary_sensor.${P}generator`, state: 'off', attributes: {} };
+    st[`binary_sensor.${P}connection`] = { entity_id: `binary_sensor.${P}connection`, state: 'on', attributes: { device_class: 'connectivity' } };
+    put(`sensor.${P}update_interval`, r1(4.9 + Math.random() * 0.2, 2), 's');
+    put(`sensor.${P}external_ct1_current`, r1(Math.abs(A.grid[i]) / 231, 2), 'A');
     // Énergies
     const k = STEP / 60 / 1000;
     const acc = (a, f) => a.slice(0, i + 1).reduce((s, v) => s + f(v), 0) * k;
@@ -293,11 +299,11 @@ class DemoHass {
     const T = {
       today_production: acc(A.pv, pos), today_load_consumption: acc(A.load, pos), today_energy_import: acc(A.grid, pos),
       today_energy_export: acc(A.grid, neg), today_battery_charge: acc(A.batt, neg), today_battery_discharge: acc(A.batt, pos),
-      today_losses: acc(A.pv, pos) * 0.03, generator_energy_today: 0,
+      today_losses: acc(A.pv, pos) * 0.03, generator_energy_today: 0, today_energy: acc(A.pv, pos) * 0.97,
     };
     for (const [id, v] of Object.entries(T)) put(`sensor.${P}${id}`, r1(v, 2), 'kWh', { device_class: 'energy', state_class: 'total' });
-    const base = { total_production: 812.4, total_load_consumption: 1904.2, total_energy_import: 1388.7, total_energy_export: 296.9, total_battery_charge: this.battery ? 210.4 : 0, total_battery_discharge: this.battery ? 196.1 : 0, total_losses: 24.4, generator_energy: 0 };
-    const map = { total_production: 'today_production', total_load_consumption: 'today_load_consumption', total_energy_import: 'today_energy_import', total_energy_export: 'today_energy_export', total_battery_charge: 'today_battery_charge', total_battery_discharge: 'today_battery_discharge', total_losses: 'today_losses', generator_energy: 'generator_energy_today' };
+    const base = { total_production: 812.4, total_load_consumption: 1904.2, total_energy_import: 1388.7, total_energy_export: 296.9, total_battery_charge: this.battery ? 210.4 : 0, total_battery_discharge: this.battery ? 196.1 : 0, total_losses: 24.4, generator_energy: 0, total_energy: 788.0 };
+    const map = { total_production: 'today_production', total_load_consumption: 'today_load_consumption', total_energy_import: 'today_energy_import', total_energy_export: 'today_energy_export', total_battery_charge: 'today_battery_charge', total_battery_discharge: 'today_battery_discharge', total_losses: 'today_losses', generator_energy: 'generator_energy_today', total_energy: 'today_energy' };
     for (const [id, v] of Object.entries(base)) put(`sensor.${P}${id}`, r1(v + T[map[id]], 2), 'kWh', { device_class: 'energy', state_class: 'total_increasing' });
     // Chauffe-eau (pilotés par une automatisation horaire)
     const he = (arr) => acc(arr, pos);

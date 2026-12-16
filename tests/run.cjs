@@ -100,6 +100,20 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     await sp.locator('button[data-sa="save"]').click();
     await page.waitForTimeout(1500);
     check(await sp.locator('.overlay').count() === 0, 'config : enregistrement et fermeture');
+    // SG06 sans batterie : température DC aberrante ignorée, tarifs lus dans le tableau Énergie au format HA 2026
+    await sp.locator('input[data-act="demo-batt"]').uncheck();
+    await page.waitForTimeout(1500);
+    const dcTxt = await sp.locator('#cb-alerts').evaluate((e) => [...e.querySelectorAll('.statusrow div')].find((d) => /Temp\. DC/.test(d.textContent))?.textContent || '');
+    check(/—/.test(dcTxt) && !/-38/.test(dcTxt), `démo : température DC aberrante ignorée (${dcTxt.trim()})`);
+    check(/0,202 \/ 0,040/.test(await sp.locator('#cb-kpis').textContent()), 'démo : prix achat/revente lus dans le tableau Énergie (schéma HA 2026)');
+    const parsed = await page.evaluate(async () => {
+      const { Model } = await import('/dist/solar-panel.js');
+      const oldS = Model.parsePrefs({ energy_sources: [{ type: 'grid', flow_from: [{ stat_energy_from: 'a', number_energy_price: 0.2 }], flow_to: [{ stat_energy_to: 'b', number_energy_price: 0.05 }] }] });
+      const newS = Model.parsePrefs({ energy_sources: [{ type: 'grid', stat_energy_from: 'linky:1', stat_energy_to: null, number_energy_price: 0.25, number_energy_price_export: 0.06 }, { type: 'home', stat_energy_to: 'sensor.load' }] });
+      return { oldS, newS };
+    });
+    check(parsed.oldS.imp[0] === 'a' && parsed.oldS.exp[0] === 'b' && parsed.oldS.priceExport === 0.05, 'tableau Énergie : ancien schéma (flow_from / flow_to) lu');
+    check(parsed.newS.imp[0] === 'linky:1' && parsed.newS.priceImport === 0.25 && parsed.newS.priceExport === 0.06 && parsed.newS.home[0] === 'sensor.load', 'tableau Énergie : schéma HA 2026 (réseau à plat, source « home ») lu');
     check(errs.length === 0, `démo : aucune erreur JS${errs.length ? ` (${errs.join(' | ')})` : ''}`);
     await page.close();
   }

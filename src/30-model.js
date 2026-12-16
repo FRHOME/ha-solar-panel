@@ -28,7 +28,13 @@ class Model {
     if (key === 'pv_power' && this.cfg.energy.pv_power_from_energy && this.ep?.pvRate?.length === 1) return this.ep.pvRate[0];
     return null;
   }
-  n(key) { return numOf(this.hass, this.ref(key), SENS[key]?.kind); }
+  n(key) {
+    const kind = SENS[key]?.kind;
+    const v = numOf(this.hass, this.ref(key), kind);
+    // Valeur hors plage physique (ex. température DC à −38 °C relevée sur un SG06 sans batterie) : ignorée
+    if (kind === 'temp' && ok(v) && (v < -30 || v > 120)) return null;
+    return v;
+  }
   t(key) { const r = readRef(this.hass, this.ref(key)); return r && !r.missing && !BAD_STATES.has(r.state) ? r.state : null; }
   b(key) { const s = this.t(key); return s == null ? null : ['on', 'true', '1', 'connected', 'home'].includes(String(s).toLowerCase()); }
   has(key) { return !!this.ref(key); }
@@ -181,6 +187,7 @@ class Model {
     if (s.fault && !/^ok$/i.test(s.fault)) push('crit', `Défaut onduleur : ${s.fault}`);
     if (s.state && /fault|alarm/i.test(s.state)) push('crit', `Onduleur en état « ${s.state} »`);
     if (s.alarm && !/^ok$/i.test(s.alarm)) push('warn', `Alarme onduleur : ${s.alarm}`);
+    if (this.b('inverter_connected') === false) push('crit', 'Liaison perdue avec l’onduleur', 'Le module Wi-Fi / Solarman ne répond plus : les valeurs affichées ne sont plus à jour.');
     if (s.gridConnected === false) push('crit', 'Réseau absent', "L'onduleur alimente la sortie de secours (LOAD) seul.");
     if (s.hasBattery) {
       if (this.b('battery_fault')) push('crit', 'Défaut batterie (BMS)');
@@ -227,7 +234,7 @@ class Model {
     } catch (e) { this.prefs = null; this.ep = null; }
   }
   static parsePrefs(p) {
-    const o = { pv: [], imp: [], exp: [], bd: [], bc: [], pvRate: [], fcEntries: [], devices: [], priceImport: null, priceExport: null, priceImportEntity: null, priceExportEntity: null, hasSolar: false, hasGrid: false, hasBattery: false };
+    const o = { pv: [], imp: [], exp: [], bd: [], bc: [], home: [], pvRate: [], fcEntries: [], devices: [], priceImport: null, priceExport: null, priceImportEntity: null, priceExportEntity: null, hasSolar: false, hasGrid: false, hasBattery: false, hasHome: false };
     for (const s of p?.energy_sources || []) {
       if (s.type === 'solar') {
         o.hasSolar = true;
@@ -246,8 +253,17 @@ class Model {
           if (f.number_energy_price != null) o.priceExport = f.number_energy_price;
           if (f.entity_energy_price) o.priceExportEntity = f.entity_energy_price;
         }
+        // Schéma HA 2026 : compteurs et prix directement sur la source réseau
         if (s.stat_energy_from) o.imp.push(s.stat_energy_from);
         if (s.stat_energy_to) o.exp.push(s.stat_energy_to);
+        if (s.number_energy_price != null) o.priceImport = s.number_energy_price;
+        if (s.entity_energy_price) o.priceImportEntity = s.entity_energy_price;
+        if (s.number_energy_price_export != null) o.priceExport = s.number_energy_price_export;
+        if (s.entity_energy_price_export) o.priceExportEntity = s.entity_energy_price_export;
+      } else if (s.type === 'home') {
+        // Consommation de la maison mesurée directement (HA 2026)
+        o.hasHome = true;
+        if (s.stat_energy_to) o.home.push(s.stat_energy_to);
       } else if (s.type === 'battery') {
         o.hasBattery = true;
         if (s.stat_energy_from) o.bd.push(s.stat_energy_from);
@@ -389,10 +405,10 @@ class Model {
   /* ------------------- Statistiques long terme (Énergie) ------------------- */
   statIds() {
     if (this.cfg.energy.source === 'energy' && this.ep && (this.ep.pv.length || this.ep.imp.length)) {
-      return { pv: this.ep.pv, imp: this.ep.imp, exp: this.ep.exp, bd: this.ep.bd, bc: this.ep.bc, src: 'Tableau Énergie' };
+      return { pv: this.ep.pv, imp: this.ep.imp, exp: this.ep.exp, bd: this.ep.bd, bc: this.ep.bc, home: this.ep.home || [], src: 'Tableau Énergie' };
     }
     const r = (k) => { const v = this.cfg.entities[k]; return v && !v.includes('|') ? [v] : []; };
-    return { pv: r('total_pv'), imp: r('total_import'), exp: r('total_export'), bd: r('total_batt_discharge'), bc: r('total_batt_charge'), src: 'Compteurs cumulés' };
+    return { pv: r('total_pv'), imp: r('total_import'), exp: r('total_export'), bd: r('total_batt_discharge'), bc: r('total_batt_charge'), home: r('total_load'), src: 'Compteurs cumulés' };
   }
   periodRange(period, offset) {
     const now = new Date();
@@ -427,7 +443,7 @@ class Model {
     const hit = this.statsCache.get(key);
     if (hit && (offset < 0 || Date.now() - hit.at < 300e3)) return hit.data;
     const ids = this.statIds();
-    const all = [...new Set([...ids.pv, ...ids.imp, ...ids.exp, ...ids.bd, ...ids.bc])];
+    const all = [...new Set([...ids.pv, ...ids.imp, ...ids.exp, ...ids.bd, ...ids.bc, ...(ids.home || [])])];
     const R = this.periodRange(period, offset);
     if (!all.length) return { R, error: 'Aucune statistique d’énergie : configure le tableau Énergie de HA, ou renseigne les compteurs cumulés (onglet Capteurs).' };
     let res;
@@ -447,9 +463,13 @@ class Model {
       }
     };
     add('pv', ids.pv); add('imp', ids.imp); add('exp', ids.exp); add('bd', ids.bd); add('bc', ids.bc);
+    // Consommation mesurée (source « home » du tableau Énergie ou compteur de charge), sinon déduite du bilan
+    for (const b of B) b.home = 0;
+    add('home', ids.home || []);
     for (const b of B) {
       b.direct = Math.max(0, b.pv - b.exp - b.bc);
-      b.load = Math.max(0, b.pv + b.imp + b.bd - b.exp - b.bc);
+      const bal = Math.max(0, b.pv + b.imp + b.bd - b.exp - b.bc);
+      b.load = (ids.home || []).length && b.home > 0 ? b.home : bal;
     }
     const T = B.reduce((t, b) => { for (const k of ['pv', 'imp', 'exp', 'bd', 'bc', 'direct', 'load']) t[k] += b[k]; return t; }, { pv: 0, imp: 0, exp: 0, bd: 0, bc: 0, direct: 0, load: 0 });
     T.selfCons = T.pv > 0 ? clamp(((T.pv - T.exp) / T.pv) * 100, 0, 100) : null;

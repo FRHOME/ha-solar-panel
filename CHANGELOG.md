@@ -2,6 +2,16 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 2.3.0 — 2026-12-16
+
+Adaptations après la mise en service du **Deye SUN-8K-SG06LP1-EU-BM3** réel (ha-solarman, profil `deye_hybrid`, 3 MPPT, 165 entités).
+
+- **Lectures vérifiées sur l'installation** : puissances PV par MPPT, réseau (mesure onduleur = CT externe, positif en soutirage), charge, sortie onduleur et compteurs du jour sont cohérents entre eux. Les écritures (pilotage) restent non vérifiées : le verrou reste recommandé.
+- **Tableau Énergie, schéma Home Assistant 2026** : les prix d'achat et de revente posés directement sur la source réseau (`number_energy_price`, `number_energy_price_export`, et leurs variantes entité) sont lus. La consommation mesurée de la source « home » est utilisée pour l'historique au lieu d'être déduite du bilan.
+- **Températures aberrantes ignorées** : sans batterie, le SG06 remonte une température DC d'environ −38 °C ; toute température hors de −30 à 120 °C est maintenant affichée « — » et ignorée par les alertes (la carte « Tous les capteurs » montre toujours la valeur brute).
+- **Nouveaux capteurs reconnus** (détection automatique) : liaison avec l'onduleur (`connection`, avec alerte si elle est perdue), intervalle de relevé, courant au CT externe, énergie de sortie AC de l'onduleur (jour et cumul).
+- Démo : tableau Énergie au format HA 2026, température DC aberrante sans batterie, nouveaux capteurs. Tests correspondants.
+
 ## 2.2.3 — 2026-12-16
 
 - Ajout au tableau Énergie (⚙ → Énergie) : la batterie Deye n'est plus ajoutée une seconde fois si elle figure déjà dans le tableau Énergie au format par sens de Home Assistant 2026.12 (mêmes compteurs de charge ou de décharge).

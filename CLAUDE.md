@@ -5,10 +5,12 @@ une installation PV de Lucas : Deye **SUN-8K-SG06LP1-EU-BM3** (3 MPPT : 2 + 1 + 
 12 × 500 Wc (4 × 3, paysage, 2 strings de 6, par défaut sur les MPPT 2 et 3), remonté a priori via ha-solarman
 (profil `deye_hybrid`). Pas encore de batterie (le panneau doit s'adapter).
 
-**Attention SG06LP1** : ha-solarman ne liste pas encore ce modèle parmi les appareils confirmés, et aucune carte
-de registres complète et vérifiée n'est publiée pour lui. Tant que ce n'est pas confirmé, considérer que les noms
-d'entités et surtout les écritures (commandes) peuvent ne pas correspondre. Ne jamais supposer qu'un registre
-du SG05LP1 est valable sur le SG06LP1.
+**Attention SG06LP1** : ha-solarman ne liste pas encore ce modèle parmi les appareils confirmés. Depuis la mise
+en service (déc. 2026, intégration « DEYE 8K SG6 », préfixe `deye_8k_sg6_`, profil `deye_hybrid`, 3 MPPT),
+les **lectures** sont vérifiées cohérentes sur l'installation réelle. Particularités observées : `select.…_meter`
+(et non un switch), `binary_sensor.…_connection`, pas de `device_rated_power` ni d'alarmes batterie binaires,
+température DC ≈ −38 °C sans batterie. Les **écritures** (commandes) ne sont pas vérifiées : le verrouillage du
+pilotage reste activé par défaut. Ne jamais supposer qu'un registre du SG05LP1 est valable sur le SG06LP1.
 Les chauffe-eau des Airbnb sont pilotés par une automatisation horaire de Lucas : le panneau les **affiche
 seulement** et ne doit jamais les commander.
 

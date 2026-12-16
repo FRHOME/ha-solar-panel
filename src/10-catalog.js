@@ -26,6 +26,7 @@ S('grid_voltage', 'Tension réseau', 'grid', 'voltage', ['grid_voltage', 'grid_l
 S('grid_current', 'Courant réseau', 'grid', 'current', ['grid_l1_current']);
 S('grid_frequency', 'Fréquence réseau', 'grid', 'freq', ['grid_frequency']);
 S('grid_connected', 'Réseau présent', 'grid', 'binary', ['grid']);
+S('grid_ct_current', 'Courant au CT externe', 'grid', 'current', ['external_ct1_current']);
 // Maison
 S('load_power', 'Consommation maison', 'load', 'power', ['load_power']);
 S('load_voltage', 'Tension charge', 'load', 'voltage', ['load_l1_voltage', 'load_voltage']);
@@ -44,6 +45,8 @@ S('rated_power', 'Puissance nominale', 'inverter', 'power', ['device_rated_power
 S('device_state', "État de l'onduleur", 'status', 'text', ['device_state']);
 S('device_alarm', 'Alarme onduleur', 'status', 'text', ['device_alarm']);
 S('device_fault', 'Défaut onduleur', 'status', 'text', ['device_fault']);
+S('inverter_connected', 'Liaison avec l’onduleur', 'status', 'binary', ['connection']);
+S('poll_interval', 'Intervalle de relevé', 'status', 'number', ['update_interval'], { unit: 's' });
 S('battery_alarm', 'Alarme batterie', 'status', 'binary', ['battery_alarm']);
 S('battery_fault', 'Défaut batterie', 'status', 'binary', ['battery_fault']);
 // Batterie
@@ -80,6 +83,7 @@ S('today_batt_charge', 'Charge batterie', 'today', 'energy', ['today_battery_cha
 S('today_batt_discharge', 'Décharge batterie', 'today', 'energy', ['today_battery_discharge']);
 S('today_gen', 'Port GEN', 'today', 'energy', ['generator_energy_today']);
 S('today_losses', 'Pertes', 'today', 'energy', ['today_losses']);
+S('today_inverter_energy', 'Sortie AC onduleur', 'today', 'energy', ['today_energy']);
 // Énergie cumulée
 S('total_pv', 'Production', 'total', 'energy', ['total_production']);
 S('total_load', 'Consommation', 'total', 'energy', ['total_load_consumption']);
@@ -89,6 +93,7 @@ S('total_batt_charge', 'Charge batterie', 'total', 'energy', ['total_battery_cha
 S('total_batt_discharge', 'Décharge batterie', 'total', 'energy', ['total_battery_discharge']);
 S('total_gen', 'Port GEN', 'total', 'energy', ['generator_energy']);
 S('total_losses', 'Pertes', 'total', 'energy', ['total_losses']);
+S('total_inverter_energy', 'Sortie AC onduleur', 'total', 'energy', ['total_energy']);
 // Environnement
 S('outdoor_temperature', 'Température extérieure', 'env', 'temp', []);
 S('irradiance', 'Irradiance', 'env', 'number', [], { unit: 'W/m²' });
