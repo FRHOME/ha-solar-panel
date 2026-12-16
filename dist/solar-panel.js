@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '2.3.1';
+const VERSION = '2.4.0';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -277,7 +277,8 @@ C('zero_export_power', 'Consigne zéro injection', 'mode', 'number', ['zero_expo
 C('grid_peak_shaving', 'Écrêtage du soutirage (peak shaving)', 'mode', 'switch', ['grid_peak_shaving']);
 C('grid_peak_shaving_power', 'Puissance max soutirée', 'mode', 'number', ['grid_peak_shaving']);
 C('charging_signal', 'Signal de charge', 'mode', 'select', ['charging_signal']);
-C('meter', 'Compteur / CT externe', 'mode', 'switch', ['meter'], { danger: true });
+// SG06 : « select » Disabled / Enabled / Generator ; anciens profils : interrupteur
+C('meter', 'Compteur externe (Modbus)', 'mode', 'select', ['meter'], { danger: true, alt: ['switch'], help: 'Compteur d’énergie Modbus externe. Avec la pince CT fournie, il reste en général sur « Disabled ».' });
 C('ac_coupling', 'Couplage AC', 'mode', 'select', ['ac_coupling'], { danger: true });
 // Batterie
 C('battery_operation_mode', 'Gestion batterie', 'battery', 'select', ['battery_operation_mode'], { danger: true, always: true, help: '« No Battery » désactive totalement la batterie.' });
@@ -312,6 +313,7 @@ C('smartload_off', 'Smart load : arrêt en dessous de', 'gen', 'number', ['smart
 C('generator_min_pv_power', 'Smart load : PV minimum', 'gen', 'number', ['generator_min_pv_power']);
 C('generator_force', 'Forcer le port GEN', 'gen', 'switch', ['generator']);
 C('generator_on_grid', 'Smart load actif sur réseau', 'gen', 'switch', ['generator_on_grid']);
+C('generator_grid_side', 'Port GEN raccordé côté réseau', 'gen', 'switch', ['generator_grid_side'], { danger: true });
 C('generator_peak_shaving', 'Écrêtage générateur', 'gen', 'switch', ['generator_peak_shaving']);
 C('generator_peak_shaving_power', 'Puissance max générateur', 'gen', 'number', ['generator_peak_shaving']);
 C('microinverter_cutoff', 'Coupure micro-onduleurs', 'gen', 'switch', ['microinverter_export_cut_off']);
@@ -439,9 +441,13 @@ function autodetect(hass, prefix, cfg, overwrite = false) {
   }
   for (const c of CONTROLS) {
     if (!overwrite && cfg.controls[c.key]) continue;
-    for (const sfx of c.sfx) {
-      const id = candidateId(CONTROL_DOMAINS[c.type][0], prefix, sfx);
-      if (hass.states[id]) { cfg.controls[c.key] = id; found.controls++; break; }
+    // Type attendu d'abord, puis types alternatifs selon les versions du profil (ex. meter : select ou switch)
+    const doms = [c.type, ...(c.alt || [])].map((t) => CONTROL_DOMAINS[t][0]);
+    search: for (const sfx of c.sfx) {
+      for (const dom of doms) {
+        const id = candidateId(dom, prefix, sfx);
+        if (hass.states[id]) { cfg.controls[c.key] = id; found.controls++; break search; }
+      }
     }
   }
   return found;
@@ -983,17 +989,31 @@ class Model {
       changes.push(`Production solaire : ${pv}`);
     }
     const imp = strip(e.total_import), exp = strip(e.total_export);
+    const pImp = +this.cfg.tariffs.import_price || null, pExp = +this.cfg.tariffs.export_price || null;
     if (imp || exp) {
       let g = src.find((s) => s.type === 'grid');
-      if (!g) { g = { type: 'grid', flow_from: [], flow_to: [], cost_adjustment_day: 0 }; src.push(g); }
-      g.flow_from = g.flow_from || []; g.flow_to = g.flow_to || [];
-      if (imp && !g.flow_from.some((f) => f.stat_energy_from === imp)) {
-        g.flow_from.push({ stat_energy_from: imp, stat_cost: null, entity_energy_price: null, number_energy_price: +this.cfg.tariffs.import_price || null });
-        changes.push(`Soutirage réseau : ${imp}`);
-      }
-      if (exp && !g.flow_to.some((f) => f.stat_energy_to === exp)) {
-        g.flow_to.push({ stat_energy_to: exp, stat_compensation: null, entity_energy_price: null, number_energy_price: +this.cfg.tariffs.export_price || null });
-        changes.push(`Injection réseau : ${exp}`);
+      // Ancien schéma (listes flow_from / flow_to) seulement s'il est déjà utilisé ; sinon schéma HA 2026 « à plat »
+      const legacy = !!g && (Array.isArray(g.flow_from) || Array.isArray(g.flow_to));
+      if (legacy) {
+        g.flow_from = g.flow_from || []; g.flow_to = g.flow_to || [];
+        if (imp && !g.flow_from.length) { g.flow_from.push({ stat_energy_from: imp, stat_cost: null, entity_energy_price: null, number_energy_price: pImp }); changes.push(`Soutirage réseau : ${imp}`); }
+        if (exp && !g.flow_to.length) { g.flow_to.push({ stat_energy_to: exp, stat_compensation: null, entity_energy_price: null, number_energy_price: pExp }); changes.push(`Injection réseau : ${exp}`); }
+      } else {
+        if (!g) {
+          g = { type: 'grid', stat_energy_from: null, stat_energy_to: null, stat_rate: null, stat_cost: null, stat_compensation: null, entity_energy_price: null, number_energy_price: null, entity_energy_price_export: null, number_energy_price_export: null };
+          src.push(g);
+        }
+        // Un compteur déjà déclaré (ex. Linky pour le soutirage) n'est jamais remplacé
+        if (imp && !g.stat_energy_from) {
+          g.stat_energy_from = imp;
+          if (g.number_energy_price == null && !g.entity_energy_price && !g.stat_cost) g.number_energy_price = pImp;
+          changes.push(`Soutirage réseau : ${imp}`);
+        }
+        if (exp && !g.stat_energy_to) {
+          g.stat_energy_to = exp;
+          if (g.number_energy_price_export == null && !g.entity_energy_price_export && !g.stat_compensation) g.number_energy_price_export = pExp;
+          changes.push(`Injection réseau : ${exp}`);
+        }
       }
     }
     const bd = strip(e.total_batt_discharge), bc = strip(e.total_batt_charge);
@@ -1151,7 +1171,7 @@ class DemoHass {
     sw(`switch.${P}grid_peak_shaving`, false);
     num('grid_peak_shaving', 9000, 0, 22000, 100, 'W');
     sel('charging_signal', 'Normal', ['Normal', 'Grid', 'Generator', 'Both']);
-    sw(`switch.${P}meter`, true);
+    sel('meter', 'Disabled', ['Disabled', 'Enabled', 'Generator']);
     sel('ac_coupling', 'Disabled', ['Disabled', 'Grid', 'Load']);
     sel('battery_operation_mode', this.battery ? 'Capacity' : 'No Battery', ['Voltage', 'Capacity', 'No Battery']);
     sel('battery_control_mode', 'Lithium', ['Lead-Battery (four-stage charging)', 'Lithium']);
@@ -1186,6 +1206,7 @@ class DemoHass {
     num('generator_min_pv_power', 500, 0, 8000, 100, 'W');
     sw(`switch.${P}generator`, false);
     sw(`switch.${P}generator_on_grid`, false);
+    sw(`switch.${P}generator_grid_side`, false);
     sw(`switch.${P}generator_peak_shaving`, false);
     num('generator_peak_shaving', 8000, 0, 22000, 100, 'W');
     sw(`switch.${P}microinverter_export_cut_off`, false);
@@ -2531,7 +2552,10 @@ class SolarPanel extends HTMLElement {
     for (const d of CONTROLS) {
       const id = this.model.ctlId(d.key);
       if (!id) continue;
-      (sec[d.section] = sec[d.section] || []).push({ ...d, id });
+      // Le widget suit le domaine réel de l'entité associée (ex. meter en select sur SG06, en switch ailleurs)
+      const dom = domainOf(id);
+      const type = CONTROL_DOMAINS[d.type].includes(dom) ? d.type : (Object.entries(CONTROL_DOMAINS).find(([, ds]) => ds.includes(dom))?.[0] || d.type);
+      (sec[d.section] = sec[d.section] || []).push({ ...d, type, id });
     }
     for (const x of this.model.cfg.custom_controls || []) {
       if (!x.entity) continue;

@@ -138,7 +138,7 @@ class DemoHass {
     sw(`switch.${P}grid_peak_shaving`, false);
     num('grid_peak_shaving', 9000, 0, 22000, 100, 'W');
     sel('charging_signal', 'Normal', ['Normal', 'Grid', 'Generator', 'Both']);
-    sw(`switch.${P}meter`, true);
+    sel('meter', 'Disabled', ['Disabled', 'Enabled', 'Generator']);
     sel('ac_coupling', 'Disabled', ['Disabled', 'Grid', 'Load']);
     sel('battery_operation_mode', this.battery ? 'Capacity' : 'No Battery', ['Voltage', 'Capacity', 'No Battery']);
     sel('battery_control_mode', 'Lithium', ['Lead-Battery (four-stage charging)', 'Lithium']);
@@ -173,6 +173,7 @@ class DemoHass {
     num('generator_min_pv_power', 500, 0, 8000, 100, 'W');
     sw(`switch.${P}generator`, false);
     sw(`switch.${P}generator_on_grid`, false);
+    sw(`switch.${P}generator_grid_side`, false);
     sw(`switch.${P}generator_peak_shaving`, false);
     num('generator_peak_shaving', 8000, 0, 22000, 100, 'W');
     sw(`switch.${P}microinverter_export_cut_off`, false);

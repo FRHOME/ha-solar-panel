@@ -2,6 +2,12 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 2.4.0 — 2026-12-16
+
+- **Commande « Compteur externe »** : sur le SG06 c'est une liste (Disabled / Enabled / Generator) et non un interrupteur. Elle est maintenant détectée et affichée comme une liste ; les anciens profils (interrupteur) restent reconnus. Le widget de chaque commande suit désormais le type réel de l'entité associée.
+- **Nouvelle commande** : « Port GEN raccordé côté réseau » (`generator_grid_side`, sensible).
+- **Ajout des compteurs au tableau Énergie** au format de Home Assistant 2026 (réseau « à plat » avec prix d'achat et de revente). Un compteur déjà déclaré, comme le Linky pour le soutirage, n'est jamais remplacé. L'ancien format n'est utilisé que s'il est déjà en place.
+- Détection automatique vérifiée sur l'entité réelle « DEYE 8K SG6 » : 62 capteurs et 77 commandes associés ; seuls manquent la puissance nominale, les alarmes batterie binaires et le délai de reconnexion réseau, que ce profil n'expose pas.
 ## 2.3.1 — 2026-12-16
 
 - **Alerte d'écart entre MPPT** : elle se déclenche maintenant dès que le meilleur string produit plus de 50 W par panneau, même si l'autre est presque à zéro (avant, les deux devaient dépasser 150 W, ce qui masquait justement les gros écarts). Le détail indique la puissance et le courant du string faible. Cas réel : MPPT 2 à 118 W (0,5 A) contre 1 488 W (6,5 A) sur le MPPT 3.
