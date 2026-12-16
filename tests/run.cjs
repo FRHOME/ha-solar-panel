@@ -40,6 +40,22 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     check(await sp.locator('#card-flow svg').count() === 1, 'démo : carte flux rendue');
     check(!/—/.test(await sp.locator('#v-pv').textContent()), 'démo : puissance PV affichée');
     check(await sp.locator('#dayChart path').count() > 3, 'démo : courbe du jour tracée');
+    // Flux : points proportionnels à la puissance, couleurs, animation réduite
+    {
+      const fl = await page.evaluate(() => {
+        const p = document.querySelector('solar-panel'), R = p.shadowRoot;
+        const g = (id) => { const e = R.querySelector('#f-' + id), c = getComputedStyle(e); return { w: parseFloat(c.strokeWidth), d: parseFloat(c.animationDuration), col: c.stroke }; };
+        return { pv: g('pv'), home: g('home'), grid: g('grid') };
+      });
+      const big = fl.home.w > fl.grid.w ? ['home', 'grid'] : ['grid', 'home'];
+      check(fl[big[0]].w > fl[big[1]].w && fl[big[0]].d < fl[big[1]].d, `flux : plus de puissance = points plus gros et plus rapides (${fl.home.w}/${fl.home.d}s vs ${fl.grid.w}/${fl.grid.d}s)`);
+      check(/rgb\((47, 163, 94|33, 138, 74)\)/.test(fl.home.col) && /rgb\((58, 134, 224|42, 114, 204)\)/.test(fl.grid.col), `flux : maison verte, réseau bleu (${fl.home.col} / ${fl.grid.col})`);
+      const rp = await browser.newPage({ viewport: { width: 1200, height: 900 }, reducedMotion: 'reduce' });
+      await rp.goto(`${base}/tests/pages/demo.html`); await rp.waitForTimeout(2000);
+      const rm = await rp.evaluate(() => { const p = document.querySelector('solar-panel'); p.cfg.general.theme = 'light'; p._applyTheme(); const c = getComputedStyle(p.shadowRoot.querySelector('#f-home')); return [c.strokeDasharray, c.animationName]; });
+      check(/19\.9/.test(rm[0]) && rm[1] === 'none', `flux : « réduire les animations » garde des points (fixes) au lieu d’un trait plein (${rm.join(' / ')})`);
+      await rp.close();
+    }
     // Courbe du jour : tableau horaire, zoom, navigation, autres jours, direct
     {
       const det = sp.locator('#dayTable');

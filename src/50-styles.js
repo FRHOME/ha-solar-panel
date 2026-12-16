@@ -4,8 +4,8 @@ const CSS = `
 .root {
   --bg:#121211; --surface:#1a1a19; --surface-2:#232321; --surface-3:#2b2b28; --border:#2e2e2b;
   --text:#f0efec; --text-2:#c3c2b7; --muted:#8f8e86; --grid-line:#2b2b28;
-  --solar:#c98500; --solar-soft:rgba(201,133,0,.22); --home:#3987e5; --battery:#199e70; --battery-soft:rgba(25,158,112,.22);
-  --gridc:#9a998f; --gen:#9085e9; --loads:#d95926; --good:#0ca30c; --warn:#fab219; --serious:#ec835a; --crit:#d03b3b; --accent:#3987e5;
+  --solar:#c98500; --solar-soft:rgba(201,133,0,.22); --home:#2fa35e; --battery:#d6508a; --battery-soft:rgba(214,80,138,.22);
+  --gridc:#3a86e0; --gen:#9085e9; --loads:#d95926; --good:#0ca30c; --warn:#fab219; --serious:#ec835a; --crit:#d03b3b; --accent:#3987e5;
   --shadow: 0 10px 40px rgba(0,0,0,.45);
   color-scheme:dark;
   font-family: Inter, "SF Pro Text", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -15,8 +15,8 @@ const CSS = `
 .root[data-theme="light"] {
   --bg:#f3f2ef; --surface:#fcfcfb; --surface-2:#f1f0ec; --surface-3:#e8e7e2; --border:#e2e1dc;
   --text:#0b0b0b; --text-2:#52514e; --muted:#76756f; --grid-line:#e8e7e3;
-  --solar:#c98500; --solar-soft:rgba(237,161,0,.22); --home:#2a78d6; --battery:#138a60; --battery-soft:rgba(27,175,122,.2);
-  --gridc:#76756f; --gen:#6250d6; --loads:#eb6834; --accent:#2a78d6; --shadow: 0 10px 40px rgba(0,0,0,.15);
+  --solar:#c98500; --solar-soft:rgba(237,161,0,.22); --home:#218a4a; --battery:#c23d78; --battery-soft:rgba(194,61,120,.2);
+  --gridc:#2a72cc; --gen:#6250d6; --loads:#eb6834; --accent:#2a78d6; --shadow: 0 10px 40px rgba(0,0,0,.15);
   color-scheme:light;
 }
 * { box-sizing:border-box; }
@@ -74,10 +74,12 @@ main { padding:18px 24px 40px; display:grid; gap:16px; grid-template-columns: re
 .node.off { opacity:.35; }
 .node.alert circle.bg { stroke:var(--crit) !important; }
 .wire { fill:none; stroke:var(--grid-line); stroke-width:3; stroke-linecap:round; }
-.dots { fill:none; stroke-width:6; stroke-linecap:round; stroke-dasharray:0.1 15; opacity:0; transition:opacity .4s; animation:flow 1.5s linear infinite; }
+/* Points animés : taille et vitesse proportionnelles à la puissance (réglées en JS), période de 20 unités. */
+.dots { fill:none; stroke-width:6; stroke-linecap:round; stroke-dasharray:0.1 19.9; opacity:0; transition:opacity .4s, stroke-width .6s; animation:flow 1s linear infinite; }
 .dots.on { opacity:1; } .dots.rev { animation-name:flowrev; }
-@keyframes flow { to { stroke-dashoffset:-15.1; } } @keyframes flowrev { to { stroke-dashoffset:15.1; } }
-@media (prefers-reduced-motion: reduce) { .dots { animation:none; stroke-dasharray:none; stroke-width:3; } }
+@keyframes flow { to { stroke-dashoffset:-20; } } @keyframes flowrev { to { stroke-dashoffset:20; } }
+.root.anim-off .dots { animation:none; }
+@media (prefers-reduced-motion: reduce) { .root:not(.anim-always) .dots { animation:none; } }
 .compact .node .val { font-size:30px; } .compact .node .lbl { font-size:19px; } .compact .node .sub { font-size:17px; }
 
 /* KPI */

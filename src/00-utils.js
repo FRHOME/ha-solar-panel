@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '2.5.0';
+const VERSION = '2.6.0';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -62,6 +62,7 @@ const minuteOfDay = (d) => d.getHours() * 60 + d.getMinutes() + d.getSeconds() /
 const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const isoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const FLOW_REF_W = 8000;      // puissance à laquelle les points du flux atteignent leur taille et vitesse max
 const DAY_MIN_SPAN = 20;      // zoom maximal de la courbe du jour (minutes visibles)
 const dayKey = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 const startOfWeek = (d) => { const s = startOfDay(d); const dow = (s.getDay() + 6) % 7; return addDays(s, -dow); };

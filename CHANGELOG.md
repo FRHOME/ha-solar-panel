@@ -2,6 +2,13 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 2.6.0 — 2026-12-16
+
+- **Flux en temps réel façon topologie UniFi** : les points grossissent (3,5 → 10,5) et accélèrent (×14) avec la puissance qui transite, et rétrécissent / ralentissent quand elle baisse.
+- **Nouvelles couleurs** : solaire inchangé, **réseau en bleu**, **maison en vert**, batterie en rose (comme le tableau Énergie de HA, pour ne pas la confondre avec la maison). Elles s'appliquent aussi aux courbes et à l'historique.
+- **Couleurs personnalisables** (solaire, réseau, maison, batterie) dans ⚙ → Affichage → Flux et couleurs, avec un bouton « Couleurs par défaut ».
+- **Correctif des traits pleins à la place des points** : quand l'appareil demande de réduire les animations (Windows « Effets d'animation » désactivés, Android « Supprimer les animations »…), le flux affichait des traits pleins. Il garde maintenant des points, fixes, et une option « Animation du flux » permet de forcer l'animation (Automatique / Toujours animée / Points fixes).
+
 ## 2.5.0 — 2026-12-16
 
 - **Tableau heure par heure réparé** : il se refermait tout seul à chaque rafraîchissement (l'ouvrir agrandit la carte, ce qui relançait un rendu complet). Il reste ouvert, défile horizontalement sur mobile et a une ligne de total.

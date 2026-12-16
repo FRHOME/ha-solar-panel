@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '2.5.0';
+const VERSION = '2.6.0';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -62,6 +62,7 @@ const minuteOfDay = (d) => d.getHours() * 60 + d.getMinutes() + d.getSeconds() /
 const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const isoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const FLOW_REF_W = 8000;      // puissance à laquelle les points du flux atteignent leur taille et vitesse max
 const DAY_MIN_SPAN = 20;      // zoom maximal de la courbe du jour (minutes visibles)
 const dayKey = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 const startOfWeek = (d) => { const s = startOfDay(d); const dow = (s.getDay() + 6) % 7; return addDays(s, -dow); };
@@ -386,6 +387,8 @@ const DEFAULT_CONFIG = {
     order: ['flow', 'kpis', 'day', 'roof', 'battery', 'alerts', 'history', 'forecast', 'balance', 'loads', 'controls', 'sensors'],
     series: { pv: true, forecast: true, load: true, import: false, export: false, strings: false },
     history_period: 'week',
+    flow_animation: 'auto',          // auto (suit le réglage « réduire les animations » du système), always, off
+    colors: { solar: '', grid: '', home: '', battery: '' }, // vide = couleur du thème
     show_advanced_controls: false,
     confirm_controls: true,
     controls_locked: true,          // pilotage en lecture seule tant que les lectures ne sont pas vérifiées
@@ -1544,8 +1547,8 @@ const CSS = `
 .root {
   --bg:#121211; --surface:#1a1a19; --surface-2:#232321; --surface-3:#2b2b28; --border:#2e2e2b;
   --text:#f0efec; --text-2:#c3c2b7; --muted:#8f8e86; --grid-line:#2b2b28;
-  --solar:#c98500; --solar-soft:rgba(201,133,0,.22); --home:#3987e5; --battery:#199e70; --battery-soft:rgba(25,158,112,.22);
-  --gridc:#9a998f; --gen:#9085e9; --loads:#d95926; --good:#0ca30c; --warn:#fab219; --serious:#ec835a; --crit:#d03b3b; --accent:#3987e5;
+  --solar:#c98500; --solar-soft:rgba(201,133,0,.22); --home:#2fa35e; --battery:#d6508a; --battery-soft:rgba(214,80,138,.22);
+  --gridc:#3a86e0; --gen:#9085e9; --loads:#d95926; --good:#0ca30c; --warn:#fab219; --serious:#ec835a; --crit:#d03b3b; --accent:#3987e5;
   --shadow: 0 10px 40px rgba(0,0,0,.45);
   color-scheme:dark;
   font-family: Inter, "SF Pro Text", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -1555,8 +1558,8 @@ const CSS = `
 .root[data-theme="light"] {
   --bg:#f3f2ef; --surface:#fcfcfb; --surface-2:#f1f0ec; --surface-3:#e8e7e2; --border:#e2e1dc;
   --text:#0b0b0b; --text-2:#52514e; --muted:#76756f; --grid-line:#e8e7e3;
-  --solar:#c98500; --solar-soft:rgba(237,161,0,.22); --home:#2a78d6; --battery:#138a60; --battery-soft:rgba(27,175,122,.2);
-  --gridc:#76756f; --gen:#6250d6; --loads:#eb6834; --accent:#2a78d6; --shadow: 0 10px 40px rgba(0,0,0,.15);
+  --solar:#c98500; --solar-soft:rgba(237,161,0,.22); --home:#218a4a; --battery:#c23d78; --battery-soft:rgba(194,61,120,.2);
+  --gridc:#2a72cc; --gen:#6250d6; --loads:#eb6834; --accent:#2a78d6; --shadow: 0 10px 40px rgba(0,0,0,.15);
   color-scheme:light;
 }
 * { box-sizing:border-box; }
@@ -1614,10 +1617,12 @@ main { padding:18px 24px 40px; display:grid; gap:16px; grid-template-columns: re
 .node.off { opacity:.35; }
 .node.alert circle.bg { stroke:var(--crit) !important; }
 .wire { fill:none; stroke:var(--grid-line); stroke-width:3; stroke-linecap:round; }
-.dots { fill:none; stroke-width:6; stroke-linecap:round; stroke-dasharray:0.1 15; opacity:0; transition:opacity .4s; animation:flow 1.5s linear infinite; }
+/* Points animés : taille et vitesse proportionnelles à la puissance (réglées en JS), période de 20 unités. */
+.dots { fill:none; stroke-width:6; stroke-linecap:round; stroke-dasharray:0.1 19.9; opacity:0; transition:opacity .4s, stroke-width .6s; animation:flow 1s linear infinite; }
 .dots.on { opacity:1; } .dots.rev { animation-name:flowrev; }
-@keyframes flow { to { stroke-dashoffset:-15.1; } } @keyframes flowrev { to { stroke-dashoffset:15.1; } }
-@media (prefers-reduced-motion: reduce) { .dots { animation:none; stroke-dasharray:none; stroke-width:3; } }
+@keyframes flow { to { stroke-dashoffset:-20; } } @keyframes flowrev { to { stroke-dashoffset:20; } }
+.root.anim-off .dots { animation:none; }
+@media (prefers-reduced-motion: reduce) { .root:not(.anim-always) .dots { animation:none; } }
 .compact .node .val { font-size:30px; } .compact .node .lbl { font-size:19px; } .compact .node .sub { font-size:17px; }
 
 /* KPI */
@@ -2174,6 +2179,16 @@ class SolarPanel extends HTMLElement {
     if (t === 'light') dark = false;
     else if (t === 'auto') dark = this._realHass?.themes?.darkMode ?? !(window.matchMedia?.('(prefers-color-scheme: light)').matches);
     this._root.dataset.theme = dark ? 'dark' : 'light';
+    const D = this.cfg.display || {};
+    this._root.classList.toggle('anim-always', D.flow_animation === 'always');
+    this._root.classList.toggle('anim-off', D.flow_animation === 'off');
+    const C = D.colors || {};
+    for (const [k, v, soft] of [['solar', C.solar, '--solar-soft'], ['gridc', C.grid], ['home', C.home], ['battery', C.battery, '--battery-soft']]) {
+      if (/^#[0-9a-f]{6}$/i.test(v || '')) {
+        this._root.style.setProperty(`--${k}`, v);
+        if (soft) this._root.style.setProperty(soft, `${v}38`);
+      } else { this._root.style.removeProperty(`--${k}`); if (soft) this._root.style.removeProperty(soft); }
+    }
   }
   $(s) { return this.shadowRoot.querySelector(s); }
   $$(s) { return [...this.shadowRoot.querySelectorAll(s)]; }
@@ -2317,8 +2332,13 @@ class SolarPanel extends HTMLElement {
       const a = Math.abs(w || 0);
       e.classList.toggle('on', a > 15);
       e.classList.toggle('rev', rev);
-      const d = `${clamp(5700 / Math.sqrt(Math.max(a, 1)), 0.35, 4).toFixed(2)}s`;
-      if (e.style.animationDuration !== d) e.style.animationDuration = d;
+      // Comme la topologie UniFi : plus la puissance est forte, plus les points sont gros et rapides.
+      const r = Math.sqrt(clamp(a, 0, FLOW_REF_W) / FLOW_REF_W);
+      const sw = (3.5 + 7 * r).toFixed(1);
+      if (e.style.strokeWidth !== sw) e.style.strokeWidth = sw;
+      const dur = 20 / (14 + 186 * r);                 // 20 unités par période, de 14 à 200 unités/s
+      const cur = parseFloat(e.style.animationDuration) || 0;
+      if (!cur || Math.abs(cur - dur) / dur > 0.08) e.style.animationDuration = `${dur.toFixed(3)}s`;
     };
     const I = this.cfg.install;
     set('v-pv', fmtW(s.pv));
@@ -3479,6 +3499,13 @@ Object.assign(SolarPanel.prototype, {
     return this._fs('Cartes', cards, 'Ordre, visibilité et largeur de chaque carte (grille de 12 colonnes ; sur mobile tout passe en une colonne).') +
       this._fs('Courbe du jour — séries affichées par défaut', `<div class="grid3">${[['pv', 'Production'], ['forecast', 'Prévision'], ['load', 'Consommation'], ['import', 'Soutirage'], ['export', 'Injection']].map(([k, l]) => this._f(l, `display.series.${k}`, 'bool')).join('')}</div>`) +
       this._fs('Historique', `<div class="grid2">${this._f('Période par défaut', 'display.history_period', 'select', { opts: [['day', 'Jour'], ['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année']] })}</div>`) +
+      this._fs('Flux et couleurs', `<div class="grid2">${this._f('Animation du flux', 'display.flow_animation', 'select', { opts: [['auto', 'Automatique (suit « réduire les animations » du système)'], ['always', 'Toujours animée'], ['off', 'Points fixes']] })}</div>
+        <div class="grid3" style="margin-top:10px">${[['solar', 'Solaire', '#c98500'], ['grid', 'Réseau', '#3a86e0'], ['home', 'Maison', '#2fa35e'], ['battery', 'Batterie', '#d6508a']].map(([k, l, d]) => {
+          const v = getPath(this._draft, `display.colors.${k}`);
+          return `<label class="fld">${l}<input type="color" data-path="display.colors.${k}" data-type="text" value="${esc(v || d)}" style="height:34px;padding:2px"><span class="hp">${v ? 'personnalisée' : 'couleur du thème'}</span></label>`;
+        }).join('')}</div>
+        <button class="btn" data-sa="reset-colors" style="margin-top:8px">Couleurs par défaut</button>`,
+        'Les points du flux grossissent et accélèrent avec la puissance. Les couleurs s’appliquent au flux, aux courbes et à l’historique.') +
       this._fs('Seuils d’alerte', `<div class="grid3">
         ${this._f('Onduleur chaud au-dessus de (°C)', 'thresholds.inverter_temp_warn', 'num')}
         ${this._f('Batterie froide en dessous de (°C)', 'thresholds.battery_temp_low', 'num')}
@@ -3579,6 +3606,7 @@ Object.assign(SolarPanel.prototype, {
       D.install.layout = Array.from({ length: R * C }, (_, k) => Math.min(n - 1, Math.floor((Math.floor(k / C) * n) / R)));
       return this._sRender();
     }
+    if (a === 'reset-colors') { D.display.colors = { solar: '', grid: '', home: '', battery: '' }; return this._sRender(); }
     if (a === 'reset-deye') { Object.assign(D.install, DEYE_INSTALL); return this._sRender(); }
     if (a === 'card-up' || a === 'card-down') {
       const i = +t.dataset.i, j = a === 'card-up' ? i - 1 : i + 1, o = D.display.order;

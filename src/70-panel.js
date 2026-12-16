@@ -142,6 +142,16 @@ class SolarPanel extends HTMLElement {
     if (t === 'light') dark = false;
     else if (t === 'auto') dark = this._realHass?.themes?.darkMode ?? !(window.matchMedia?.('(prefers-color-scheme: light)').matches);
     this._root.dataset.theme = dark ? 'dark' : 'light';
+    const D = this.cfg.display || {};
+    this._root.classList.toggle('anim-always', D.flow_animation === 'always');
+    this._root.classList.toggle('anim-off', D.flow_animation === 'off');
+    const C = D.colors || {};
+    for (const [k, v, soft] of [['solar', C.solar, '--solar-soft'], ['gridc', C.grid], ['home', C.home], ['battery', C.battery, '--battery-soft']]) {
+      if (/^#[0-9a-f]{6}$/i.test(v || '')) {
+        this._root.style.setProperty(`--${k}`, v);
+        if (soft) this._root.style.setProperty(soft, `${v}38`);
+      } else { this._root.style.removeProperty(`--${k}`); if (soft) this._root.style.removeProperty(soft); }
+    }
   }
   $(s) { return this.shadowRoot.querySelector(s); }
   $$(s) { return [...this.shadowRoot.querySelectorAll(s)]; }
@@ -285,8 +295,13 @@ class SolarPanel extends HTMLElement {
       const a = Math.abs(w || 0);
       e.classList.toggle('on', a > 15);
       e.classList.toggle('rev', rev);
-      const d = `${clamp(5700 / Math.sqrt(Math.max(a, 1)), 0.35, 4).toFixed(2)}s`;
-      if (e.style.animationDuration !== d) e.style.animationDuration = d;
+      // Comme la topologie UniFi : plus la puissance est forte, plus les points sont gros et rapides.
+      const r = Math.sqrt(clamp(a, 0, FLOW_REF_W) / FLOW_REF_W);
+      const sw = (3.5 + 7 * r).toFixed(1);
+      if (e.style.strokeWidth !== sw) e.style.strokeWidth = sw;
+      const dur = 20 / (14 + 186 * r);                 // 20 unités par période, de 14 à 200 unités/s
+      const cur = parseFloat(e.style.animationDuration) || 0;
+      if (!cur || Math.abs(cur - dur) / dur > 0.08) e.style.animationDuration = `${dur.toFixed(3)}s`;
     };
     const I = this.cfg.install;
     set('v-pv', fmtW(s.pv));

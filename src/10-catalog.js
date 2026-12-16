@@ -231,6 +231,8 @@ const DEFAULT_CONFIG = {
     order: ['flow', 'kpis', 'day', 'roof', 'battery', 'alerts', 'history', 'forecast', 'balance', 'loads', 'controls', 'sensors'],
     series: { pv: true, forecast: true, load: true, import: false, export: false, strings: false },
     history_period: 'week',
+    flow_animation: 'auto',          // auto (suit le réglage « réduire les animations » du système), always, off
+    colors: { solar: '', grid: '', home: '', battery: '' }, // vide = couleur du thème
     show_advanced_controls: false,
     confirm_controls: true,
     controls_locked: true,          // pilotage en lecture seule tant que les lectures ne sont pas vérifiées
