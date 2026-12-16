@@ -648,7 +648,10 @@ class SolarPanel extends HTMLElement {
     for (const d of CONTROLS) {
       const id = this.model.ctlId(d.key);
       if (!id) continue;
-      (sec[d.section] = sec[d.section] || []).push({ ...d, id });
+      // Le widget suit le domaine réel de l'entité associée (ex. meter en select sur SG06, en switch ailleurs)
+      const dom = domainOf(id);
+      const type = CONTROL_DOMAINS[d.type].includes(dom) ? d.type : (Object.entries(CONTROL_DOMAINS).find(([, ds]) => ds.includes(dom))?.[0] || d.type);
+      (sec[d.section] = sec[d.section] || []).push({ ...d, type, id });
     }
     for (const x of this.model.cfg.custom_controls || []) {
       if (!x.entity) continue;

@@ -496,17 +496,31 @@ class Model {
       changes.push(`Production solaire : ${pv}`);
     }
     const imp = strip(e.total_import), exp = strip(e.total_export);
+    const pImp = +this.cfg.tariffs.import_price || null, pExp = +this.cfg.tariffs.export_price || null;
     if (imp || exp) {
       let g = src.find((s) => s.type === 'grid');
-      if (!g) { g = { type: 'grid', flow_from: [], flow_to: [], cost_adjustment_day: 0 }; src.push(g); }
-      g.flow_from = g.flow_from || []; g.flow_to = g.flow_to || [];
-      if (imp && !g.flow_from.some((f) => f.stat_energy_from === imp)) {
-        g.flow_from.push({ stat_energy_from: imp, stat_cost: null, entity_energy_price: null, number_energy_price: +this.cfg.tariffs.import_price || null });
-        changes.push(`Soutirage réseau : ${imp}`);
-      }
-      if (exp && !g.flow_to.some((f) => f.stat_energy_to === exp)) {
-        g.flow_to.push({ stat_energy_to: exp, stat_compensation: null, entity_energy_price: null, number_energy_price: +this.cfg.tariffs.export_price || null });
-        changes.push(`Injection réseau : ${exp}`);
+      // Ancien schéma (listes flow_from / flow_to) seulement s'il est déjà utilisé ; sinon schéma HA 2026 « à plat »
+      const legacy = !!g && (Array.isArray(g.flow_from) || Array.isArray(g.flow_to));
+      if (legacy) {
+        g.flow_from = g.flow_from || []; g.flow_to = g.flow_to || [];
+        if (imp && !g.flow_from.length) { g.flow_from.push({ stat_energy_from: imp, stat_cost: null, entity_energy_price: null, number_energy_price: pImp }); changes.push(`Soutirage réseau : ${imp}`); }
+        if (exp && !g.flow_to.length) { g.flow_to.push({ stat_energy_to: exp, stat_compensation: null, entity_energy_price: null, number_energy_price: pExp }); changes.push(`Injection réseau : ${exp}`); }
+      } else {
+        if (!g) {
+          g = { type: 'grid', stat_energy_from: null, stat_energy_to: null, stat_rate: null, stat_cost: null, stat_compensation: null, entity_energy_price: null, number_energy_price: null, entity_energy_price_export: null, number_energy_price_export: null };
+          src.push(g);
+        }
+        // Un compteur déjà déclaré (ex. Linky pour le soutirage) n'est jamais remplacé
+        if (imp && !g.stat_energy_from) {
+          g.stat_energy_from = imp;
+          if (g.number_energy_price == null && !g.entity_energy_price && !g.stat_cost) g.number_energy_price = pImp;
+          changes.push(`Soutirage réseau : ${imp}`);
+        }
+        if (exp && !g.stat_energy_to) {
+          g.stat_energy_to = exp;
+          if (g.number_energy_price_export == null && !g.entity_energy_price_export && !g.stat_compensation) g.number_energy_price_export = pExp;
+          changes.push(`Injection réseau : ${exp}`);
+        }
       }
     }
     const bd = strip(e.total_batt_discharge), bc = strip(e.total_batt_charge);

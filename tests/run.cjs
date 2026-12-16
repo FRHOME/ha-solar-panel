@@ -112,6 +112,28 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       const newS = Model.parsePrefs({ energy_sources: [{ type: 'grid', stat_energy_from: 'linky:1', stat_energy_to: null, number_energy_price: 0.25, number_energy_price_export: 0.06 }, { type: 'home', stat_energy_to: 'sensor.load' }] });
       return { oldS, newS };
     });
+    const push26 = await page.evaluate(async () => {
+      const { Model } = await import('/dist/solar-panel.js');
+      const run = async (prefs) => {
+        const m = new Model();
+        Object.assign(m.cfg.entities, { total_pv: 'sensor.x_total_production', total_import: 'sensor.x_total_energy_import', total_export: 'sensor.x_total_energy_export' });
+        let saved = null;
+        m.hass = { callWS: async (msg) => { if (msg.type === 'energy/get_prefs') return JSON.parse(JSON.stringify(prefs)); if (msg.type === 'energy/save_prefs') { saved = msg; return {}; } throw new Error(msg.type); } };
+        const changes = await m.pushToEnergy(false);
+        return { changes, saved };
+      };
+      return {
+        linky: await run({ energy_sources: [{ type: 'grid', stat_energy_from: 'linky:1', stat_energy_to: null, stat_cost: 'linky:1_cost', number_energy_price: null }] }),
+        empty: await run({ energy_sources: [] }),
+        legacy: await run({ energy_sources: [{ type: 'grid', flow_from: [], flow_to: [] }] }),
+      };
+    });
+    const gl = push26.linky.saved?.energy_sources.find((s) => s.type === 'grid');
+    check(gl && gl.stat_energy_from === 'linky:1' && gl.stat_energy_to === 'sensor.x_total_energy_export' && !gl.flow_from, 'tableau Énergie : ajout de l’injection au format HA 2026 sans remplacer le Linky');
+    const ge = push26.empty.saved?.energy_sources.find((s) => s.type === 'grid');
+    check(ge && ge.stat_energy_from === 'sensor.x_total_energy_import' && 'number_energy_price_export' in ge && !('flow_from' in ge), 'tableau Énergie : nouvelle source réseau au format HA 2026');
+    const gg = push26.legacy.saved?.energy_sources.find((s) => s.type === 'grid');
+    check(gg && gg.flow_from[0]?.stat_energy_from === 'sensor.x_total_energy_import', 'tableau Énergie : ancien schéma conservé s’il est déjà utilisé');
     check(parsed.oldS.imp[0] === 'a' && parsed.oldS.exp[0] === 'b' && parsed.oldS.priceExport === 0.05, 'tableau Énergie : ancien schéma (flow_from / flow_to) lu');
     check(parsed.newS.imp[0] === 'linky:1' && parsed.newS.priceImport === 0.25 && parsed.newS.priceExport === 0.06 && parsed.newS.home[0] === 'sensor.load', 'tableau Énergie : schéma HA 2026 (réseau à plat, source « home ») lu');
     check(errs.length === 0, `démo : aucune erreur JS${errs.length ? ` (${errs.join(' | ')})` : ''}`);

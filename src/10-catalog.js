@@ -124,7 +124,8 @@ C('zero_export_power', 'Consigne zéro injection', 'mode', 'number', ['zero_expo
 C('grid_peak_shaving', 'Écrêtage du soutirage (peak shaving)', 'mode', 'switch', ['grid_peak_shaving']);
 C('grid_peak_shaving_power', 'Puissance max soutirée', 'mode', 'number', ['grid_peak_shaving']);
 C('charging_signal', 'Signal de charge', 'mode', 'select', ['charging_signal']);
-C('meter', 'Compteur / CT externe', 'mode', 'switch', ['meter'], { danger: true });
+// SG06 : « select » Disabled / Enabled / Generator ; anciens profils : interrupteur
+C('meter', 'Compteur externe (Modbus)', 'mode', 'select', ['meter'], { danger: true, alt: ['switch'], help: 'Compteur d’énergie Modbus externe. Avec la pince CT fournie, il reste en général sur « Disabled ».' });
 C('ac_coupling', 'Couplage AC', 'mode', 'select', ['ac_coupling'], { danger: true });
 // Batterie
 C('battery_operation_mode', 'Gestion batterie', 'battery', 'select', ['battery_operation_mode'], { danger: true, always: true, help: '« No Battery » désactive totalement la batterie.' });
@@ -159,6 +160,7 @@ C('smartload_off', 'Smart load : arrêt en dessous de', 'gen', 'number', ['smart
 C('generator_min_pv_power', 'Smart load : PV minimum', 'gen', 'number', ['generator_min_pv_power']);
 C('generator_force', 'Forcer le port GEN', 'gen', 'switch', ['generator']);
 C('generator_on_grid', 'Smart load actif sur réseau', 'gen', 'switch', ['generator_on_grid']);
+C('generator_grid_side', 'Port GEN raccordé côté réseau', 'gen', 'switch', ['generator_grid_side'], { danger: true });
 C('generator_peak_shaving', 'Écrêtage générateur', 'gen', 'switch', ['generator_peak_shaving']);
 C('generator_peak_shaving_power', 'Puissance max générateur', 'gen', 'number', ['generator_peak_shaving']);
 C('microinverter_cutoff', 'Coupure micro-onduleurs', 'gen', 'switch', ['microinverter_export_cut_off']);
@@ -286,9 +288,13 @@ function autodetect(hass, prefix, cfg, overwrite = false) {
   }
   for (const c of CONTROLS) {
     if (!overwrite && cfg.controls[c.key]) continue;
-    for (const sfx of c.sfx) {
-      const id = candidateId(CONTROL_DOMAINS[c.type][0], prefix, sfx);
-      if (hass.states[id]) { cfg.controls[c.key] = id; found.controls++; break; }
+    // Type attendu d'abord, puis types alternatifs selon les versions du profil (ex. meter : select ou switch)
+    const doms = [c.type, ...(c.alt || [])].map((t) => CONTROL_DOMAINS[t][0]);
+    search: for (const sfx of c.sfx) {
+      for (const dom of doms) {
+        const id = candidateId(dom, prefix, sfx);
+        if (hass.states[id]) { cfg.controls[c.key] = id; found.controls++; break search; }
+      }
     }
   }
   return found;
