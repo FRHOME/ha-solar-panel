@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '3.0.2';
+const VERSION = '3.0.3';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -2609,6 +2609,7 @@ class SolarPanel extends HTMLElement {
   }
 
   _tick() {
+    this._avoidOverlay?.();
     if (!this._loaded) return;
     if (this._demo) { this._demoHass.compute(); this.model.setHass(this._demoHass.hass); }
     this.model.tick();
@@ -3862,8 +3863,46 @@ Object.assign(SolarPanel.prototype, {
         ${menu}
         ${this._pick ? this._pickerHTML(narrow) : ''}
       </div>`;
+    if (this._isCard()) requestAnimationFrame(() => this._avoidOverlay());
   },
   _narrowBar() { return (this.clientWidth || 1000) < 600 || this._narrow; },
+
+  /* Dans un dashboard, une barre fixe (navigation maison, etc.) peut recouvrir le pied de vue :
+     le bandeau remonte alors juste au-dessus. On sonde la position « au repos » du bandeau. */
+  _avoidOverlay() {
+    if (!this._isCard() || !this._barOwner() || !this.isConnected) return;
+    const inn = this.$('#pbar .pb-in'); if (!inn) return;
+    const cur = parseFloat(this.style.marginBottom) || 0;
+    const r = inn.getBoundingClientRect();
+    if (!r.width) return;
+    const restBottom = r.bottom + cur, y = restBottom - 6, x = r.left + r.width / 2;
+    const deepAt = () => {
+      let root = document, el = null;
+      for (let i = 0; i < 25; i++) {
+        const e = root.elementFromPoint?.(x, y);
+        if (!e || e === el) break;
+        el = e;
+        if (e.shadowRoot && e.shadowRoot !== root) root = e.shadowRoot; else break;
+      }
+      return el;
+    };
+    const up = (n) => n.parentNode || n.host || null;
+    const anc = new Set(); for (let n = up(this); n; n = up(n)) anc.add(n); // conteneurs de la carte (pied de vue…)
+    let el = deepAt(), mine = !el || anc.has(el), fixed = null;
+    if (!mine)
+    for (let n = el; n; n = up(n)) {
+      if (n === this) { mine = true; break; }
+      if (anc.has(n)) break;
+      if (!fixed && n.nodeType === 1 && getComputedStyle(n).position === 'fixed') fixed = n;
+    }
+    let m = 0;
+    if (!mine && fixed) {
+      const fr = fixed.getBoundingClientRect();
+      if (fr.top < restBottom && fr.bottom > restBottom - r.height) m = Math.ceil(restBottom - fr.top + 8);
+    } else if (mine) m = 0;
+    else m = cur; // élément non fixe au-dessus (défilement en cours) : on ne bouge pas
+    if (Math.abs(m - cur) > 1) this.style.marginBottom = m ? `${m}px` : '';
+  },
 
   /* --------------------------- Sélecteur de dates --------------------------- */
   _pickerHTML(narrow) {

@@ -2,6 +2,10 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 3.0.3 — 2026-12-17
+
+- **Bandeau en pied de vue** : s'il est recouvert par une barre fixe du dashboard (barre de navigation en bas de l'écran, comme `maison-nav-card`), il remonte automatiquement juste au-dessus, et redescend quand elle disparaît.
+
 ## 3.0.2 — 2026-12-17
 
 - **Dashboards faits de cartes « section »** (cartes Lovelace qui héritent du panneau, comme `solar-section-card`) : une seule période pour toutes les cartes de la page, et le bandeau n'apparaît plus dans chaque carte. Il s'affiche dans une carte dédiée `section: period`, à placer en pied de vue (`footer`), comme le sélecteur de dates du tableau Énergie. « Comparer les données » est aussi partagé.

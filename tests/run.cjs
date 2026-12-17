@@ -236,6 +236,22 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       check(await page.evaluate(() => /Période précédente/.test(document.getElementById('sec-history').shadowRoot.querySelector('#cb-history').textContent)), 'cartes section : « Comparer » partagé');
       await secClick('pb-menu'); await secClick('pb-compare'); await page.waitForTimeout(500);
       await secClick('pb-now'); await page.waitForTimeout(1500);
+      // Pied de vue recouvert par une barre de navigation fixe (comme maison-nav-card) : le bandeau remonte
+      const lift = await page.evaluate(async () => {
+        const per = document.getElementById('sec-period');
+        const foot = document.createElement('div'); foot.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:4';
+        document.body.appendChild(foot); foot.appendChild(per);
+        const host = document.createElement('div'); document.body.appendChild(host);
+        host.attachShadow({ mode: 'open' }).innerHTML = '<nav style="position:fixed;z-index:5;left:10%;right:10%;bottom:12px;height:64px;background:#555"></nav>';
+        await new Promise((r) => setTimeout(r, 2600));
+        const bar = per.shadowRoot.querySelector('.pb-in').getBoundingClientRect(), nav = host.shadowRoot.querySelector('nav').getBoundingClientRect();
+        const res = { barBottom: Math.round(bar.bottom), navTop: Math.round(nav.top) };
+        host.remove(); await new Promise((r) => setTimeout(r, 2600));
+        res.after = Math.round(per.shadowRoot.querySelector('.pb-in').getBoundingClientRect().bottom); res.vh = innerHeight;
+        return res;
+      });
+      check(lift.barBottom <= lift.navTop, `pied de vue : le bandeau passe au-dessus d’une barre fixe (${lift.barBottom} ≤ ${lift.navTop})`);
+      check(lift.after > lift.navTop, `pied de vue : il redescend quand la barre fixe disparaît (${lift.after}/${lift.vh})`);
       await page.evaluate(() => ['kpis', 'history', 'period'].forEach((k) => document.getElementById(`sec-${k}`).remove()));
     }
     // Calculs de période : comparaison directe avec la logique de HA

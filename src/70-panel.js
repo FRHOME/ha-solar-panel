@@ -125,6 +125,7 @@ class SolarPanel extends HTMLElement {
   }
 
   _tick() {
+    this._avoidOverlay?.();
     if (!this._loaded) return;
     if (this._demo) { this._demoHass.compute(); this.model.setHass(this._demoHass.hass); }
     this.model.tick();
