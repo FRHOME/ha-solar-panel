@@ -526,7 +526,8 @@ class SolarPanel extends HTMLElement {
       : full ? 'Glisser : zoomer sur une plage · Ctrl + molette ou pincer : zoom · double-clic : toute la période'
         : 'Glisser : se déplacer · Maj + glisser : nouvelle plage · double-clic : toute la période';
     const fcIn = d.fc.filter((p) => p.m >= a && p.m < b);
-    const fcK = fcIn.length && (d.future || d.total <= 8 * 1440) ? fcIn.reduce((t, p) => t + p.wh, 0) / 1000 : null;
+    let fcK = fcIn.length && (d.future || d.total <= 8 * 1440) ? fcIn.reduce((t, p) => t + p.wh, 0) / 1000 : null;
+    if (full && d.single && pIsToday(this.period, this.model.now()) && ok(this._snap?.fc?.today)) fcK = this._snap.fc.today; // même chiffre que la tuile
     const fcPk = fcIn.reduce((m, p) => (!m || p.w > m.w ? p : m), null);
     const rng = `<b>${full ? cap1(periodShort(this.period, this.model.now())) : `${this._whenLabel(a)} – ${this._whenLabel(Math.min(b, T - 0.1))}`}</b>`;
     const res = S.res === 'hour' ? ' · <span title="Moyennes horaires des statistiques (détail 5 min purgé ou période longue)">moyennes horaires</span>' : S.res === 'day' ? ' · moyennes journalières' : '';
@@ -534,7 +535,11 @@ class SolarPanel extends HTMLElement {
       this.$('#dayInfo').innerHTML = `<span>${rng} · production prévue <b>${fmtKWh(fcK)}</b>${fcPk ? ` · pic prévu ${fmtW(fcPk.w)} vers ${this._whenLabel(fcPk.m - 30)}` : ''}</span><span class="muted">${help}</span>`;
       return;
     }
-    this.$('#dayInfo').innerHTML = `<span>${rng} · production <b>${fmtKWh(e(S.pv))}</b> · conso <b>${fmtKWh(e(S.load))}</b> · soutirage ${fmtKWh(e(S.grid, (v) => Math.max(0, v)))} · injection ${fmtKWh(e(S.grid, (v) => Math.max(0, -v)))}${pk && pk.w > 0 ? ` · pic ${fmtW(pk.w)}${S.res === 'day' ? ` le ${this._whenLabel(pk.m, false)}` : ` ${d.single ? 'à' : 'le'} ${this._whenLabel(pk.m)}`}` : ''}${ok(fcK) ? ` · prévu ${fmtKWh(fcK)}` : ''}${res}</span><span class="muted">${help}</span>`;
+    // Toute la période : mêmes totaux que les tuiles et l'historique (compteurs d'énergie). Sur une plage
+    // zoomée : intégration de la courbe de puissance (approchée s'il manque des mesures).
+    const PT = full ? this._periodTotals(this._snap) : null;
+    const E = PT && !PT.err ? { pv: PT.pv, ld: PT.load, im: PT.imp, ex: PT.exp } : { pv: e(S.pv), ld: e(S.load), im: e(S.grid, (v) => Math.max(0, v)), ex: e(S.grid, (v) => Math.max(0, -v)) };
+    this.$('#dayInfo').innerHTML = `<span>${rng} · production <b>${fmtKWh(E.pv)}</b> · conso <b>${fmtKWh(E.ld)}</b> · soutirage ${fmtKWh(E.im)} · injection ${fmtKWh(E.ex)}${pk && pk.w > 0 ? ` · pic ${fmtW(pk.w)}${S.res === 'day' ? ` le ${this._whenLabel(pk.m, false)}` : ` ${d.single ? 'à' : 'le'} ${this._whenLabel(pk.m)}`}` : ''}${ok(fcK) ? ` · prévu ${fmtKWh(fcK)}` : ''}${res}</span><span class="muted">${help}</span>`;
   }
 
   /* -------- Navigation dans la courbe : zoom, déplacement, sélection -------- */
@@ -797,7 +802,7 @@ class SolarPanel extends HTMLElement {
       const eS = strE?.[m.mppt];
       return `<div class="str"><div class="h"><span><i class="sw" style="background:${m.color}"></i>${esc(m.name)} <span class="muted small">MPPT ${m.mppt} · ${m.panels} pan.</span></span><b>${fmtW(m.w)}</b></div>
         <div class="meter"><div style="width:${ok(pct) ? clamp(pct, 0, 100) : 0}%;background:${m.color}"></div></div>
-        <div class="d">${ok(m.v) ? `${nf0.format(m.v)} V` : '— V'} · ${ok(m.a) ? `${nf1.format(m.a)} A` : '— A'} · ${ok(pct) ? `${nf0.format(pct)} % de ${fmtW(m.wp)}` : (m.configured ? '' : 'capteurs non configurés')}${vWarn ? ` · <span style="color:var(--serious)">hors plage MPPT (${I.mppt_min_v}–${I.mppt_max_v} V)</span>` : ''}${ok(eS) ? ` · <b class="strE">${fmtKWh(eS)}</b>${today ? ' auj.' : ''}` : ''}</div></div>`;
+        <div class="d">${[ok(m.v) ? `${nf0.format(m.v)} V` : '— V', ok(m.a) ? `${nf1.format(m.a)} A` : '— A', ok(pct) ? `${nf0.format(pct)} % de ${fmtW(m.wp)}` : (m.configured ? '' : 'capteurs non configurés'), vWarn ? `<span style="color:var(--serious)">hors plage MPPT (${I.mppt_min_v}–${I.mppt_max_v} V)</span>` : '', ok(eS) ? `<b class="strE">${fmtKWh(eS)}</b>${today ? ' auj.' : ''}` : ''].filter(Boolean).join(' · ')}</div></div>`;
     }).join('');
     el.innerHTML = `<div class="card-head"><h2>Champ PV</h2><span class="muted small">${I.panel_count} × ${I.panel_wp} W · ${nf1.format(s.kwc)} kWc · ${I.orientation}${I.azimuth != null ? ` · az. ${I.azimuth}°` : ''}${I.tilt != null ? ` · ${I.tilt}°` : ''}</span></div>
       <div class="roof-wrap"><div class="roof" style="grid-template-columns:repeat(${I.cols}, ${cw}px)">${cells}</div></div>

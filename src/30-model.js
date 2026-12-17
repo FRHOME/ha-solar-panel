@@ -527,7 +527,9 @@ class Model {
     for (const b of B) {
       b.direct = Math.max(0, b.pv - b.exp - b.bc);
       const bal = Math.max(0, b.pv + b.imp + b.bd - b.exp - b.bc);
-      b.load = (ids.home || []).length && b.home > 0 ? b.home : bal;
+      // Compteur « maison » pris s'il est complet ; s'il est nettement sous le bilan (compteur récent ou
+      // interrompu sur la période), le bilan des autres compteurs est plus juste.
+      b.load = (ids.home || []).length && b.home > 0 && b.home >= bal * 0.85 ? b.home : bal;
     }
     const T = B.reduce((t, b) => { for (const k of ['pv', 'imp', 'exp', 'bd', 'bc', 'direct', 'load']) t[k] += b[k]; return t; }, { pv: 0, imp: 0, exp: 0, bd: 0, bc: 0, direct: 0, load: 0 });
     T.selfCons = T.pv > 0 ? clamp(((T.pv - T.exp) / T.pv) * 100, 0, 100) : null;

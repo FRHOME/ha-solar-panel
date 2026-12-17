@@ -2,6 +2,14 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 3.0.1 — 2026-12-17
+
+Corrections relevées en vérifiant la 3.0.0 sur l'installation réelle :
+- **Consommation** : si le compteur « maison » est nettement inférieur au bilan des autres compteurs (compteur installé en cours de période, ou interrompu), le bilan est utilisé. Corrige une année où le soutirage dépassait la consommation.
+- **Résumé de la courbe** : sur toute la période, mêmes totaux que les tuiles et l'historique (compteurs d'énergie) au lieu de l'intégration de la puissance, qui sous-estime quand l'onduleur ne répond pas (la nuit sans batterie). L'intégration reste utilisée sur une plage zoomée.
+- **Prévision du jour** : même chiffre dans le résumé de la courbe que dans la tuile Production.
+- **Champ PV** : plus de séparateurs vides quand les mesures des strings sont indisponibles.
+
 ## 3.0.0 — 2026-12-17
 
 **Navigation dans le temps identique au tableau Énergie de Home Assistant.** Retour arrière possible à tout moment : la branche `v2-stable` contient la v2.7.0.
