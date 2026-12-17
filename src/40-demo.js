@@ -391,6 +391,32 @@ class DemoHass {
         return out;
       }
       case 'recorder/statistics_during_period': {
+        if ((m.types || []).includes('mean')) {
+          // Statistiques de puissance (moyenne / max par 5 min, heure ou jour), comme le recorder
+          const start = new Date(m.start_time), end = new Date(m.end_time), now = new Date();
+          const step = m.period === '5minute' ? 5 : m.period === 'hour' ? 60 : 1440, g = step / STEP;
+          const out = {};
+          for (const id of m.statistic_ids) out[id] = [];
+          for (let d = startOfDay(start); d < end && d <= now; d = addDays(d, 1)) {
+            if (d < addDays(startOfDay(now), m.period === '5minute' ? -10 : -400)) continue;
+            const isToday = dayKey(d) === dayKey(now), A = this.sim(d, isToday), lim = isToday ? Math.floor(this.minute / STEP) : N - 1;
+            const f = {
+              [`sensor.${P}pv_power`]: A.pv, [`sensor.${P}load_power`]: A.load, [`sensor.${P}grid_power`]: A.grid, [`sensor.${P}external_power`]: A.grid,
+              [`sensor.${P}battery_power`]: this.battery ? A.batt : null, [`sensor.${P}battery`]: this.battery ? A.soc : null,
+              ...Object.fromEntries([1, 2, 3, 4].map((k) => [`sensor.${P}pv${k}_power`, this.mpptArrays(A)[k]])),
+            };
+            for (let j = 0; j * g <= lim; j++) {
+              const t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, j * step).getTime();
+              for (const id of m.statistic_ids) {
+                const arr = f[id]; if (!arr) continue;
+                const sl = arr.slice(j * g, Math.min((j + 1) * g, lim + 1));
+                if (!sl.length) continue;
+                out[id].push({ start: t, end: t + step * 60000, mean: sl.reduce((a, b) => a + b, 0) / sl.length, max: Math.max(...sl), min: Math.min(...sl) });
+              }
+            }
+          }
+          return out;
+        }
         const fld = { total_production: 'pv', total_energy_import: 'imp', total_energy_export: 'exp', total_battery_charge: 'bc', total_battery_discharge: 'bd', total_load_consumption: 'load' };
         const start = new Date(m.start_time), end = new Date(m.end_time), now = new Date();
         const out = {};

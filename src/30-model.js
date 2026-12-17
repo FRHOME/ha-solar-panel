@@ -468,61 +468,61 @@ class Model {
     const r = (k) => { const v = this.cfg.entities[k]; return v && !v.includes('|') ? [v] : []; };
     return { pv: r('total_pv'), imp: r('total_import'), exp: r('total_export'), bd: r('total_batt_discharge'), bc: r('total_batt_charge'), home: r('total_load'), src: 'Compteurs cumulés' };
   }
-  periodRange(period, offset) {
-    const now = new Date();
-    let start, end, stat, n, title, label;
-    if (period === 'day') {
-      start = addDays(startOfDay(now), offset); end = addDays(start, 1); stat = 'hour'; n = 24;
-      title = cap1(fmtDate(start, { weekday: 'long', day: 'numeric', month: 'long' }));
-      label = (i) => `${i}h`;
-    } else if (period === 'week') {
-      start = addDays(startOfWeek(now), offset * 7); end = addDays(start, 7); stat = 'day'; n = 7;
-      title = `Semaine du ${fmtDate(start, { day: 'numeric', month: 'long' })}`;
-      label = (i) => cap1(fmtDate(addDays(start, i), { weekday: 'short' }).replace('.', ''));
-    } else if (period === 'month') {
-      start = new Date(now.getFullYear(), now.getMonth() + offset, 1); end = new Date(start.getFullYear(), start.getMonth() + 1, 1); stat = 'day';
-      n = daysInMonth(start.getFullYear(), start.getMonth());
-      title = cap1(fmtDate(start, { month: 'long', year: 'numeric' }));
-      label = (i) => `${i + 1}`;
-    } else {
-      start = new Date(now.getFullYear() + offset, 0, 1); end = new Date(start.getFullYear() + 1, 0, 1); stat = 'month'; n = 12;
-      title = `${start.getFullYear()}`;
-      label = (i) => cap1(fmtDate(new Date(start.getFullYear(), i, 1), { month: 'short' }).replace('.', ''));
-    }
-    return { period, offset, start, end, stat, n, title, label };
+  /* Découpage d'une période en barres, avec le regroupement de HA (heure / jour / mois). */
+  rangeSpec(P, stat = energyGrain(P)) {
+    const start = startOfDay(P.start), endEx = pEndEx(P), starts = [];
+    if (stat === 'hour') for (let d = start; d < endEx; d = addDays(d, 1)) for (let h = 0; h < 24; h++) starts.push(new Date(d.getFullYear(), d.getMonth(), d.getDate(), h));
+    else if (stat === 'day') for (let d = start; d < endEx; d = addDays(d, 1)) starts.push(d);
+    else for (let d = pStartOfMonth(start); d < endEx; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) starts.push(d);
+    const n = starts.length, multiYear = start.getFullYear() !== P.end.getFullYear(), multiMonth = start.getMonth() !== P.end.getMonth() || multiYear;
+    const label = (i) => {
+      const t = starts[i];
+      if (stat === 'hour') return n > 24 && t.getHours() === 0 ? cap1(fmtDate(t, { weekday: 'short', day: 'numeric' }).replace('.', '')) : `${t.getHours()}h`;
+      if (stat === 'day') {
+        if (n <= 7) return cap1(fmtDate(t, { weekday: 'short' }).replace('.', ''));
+        return multiMonth && t.getDate() === 1 ? fmtDate(t, { day: 'numeric', month: 'short' }) : `${t.getDate()}`;
+      }
+      return cap1(fmtDate(t, { month: 'short', ...(multiYear && t.getMonth() === 0 ? { year: '2-digit' } : {}) }).replace('.', ''));
+    };
+    const when = (i) => {
+      const t = starts[i];
+      if (stat === 'hour') return `${n > 24 ? cap1(fmtDate(t, { weekday: 'long', day: 'numeric', month: 'long' })) + ' · ' : ''}${t.getHours()}h – ${t.getHours() + 1}h`;
+      if (stat === 'day') return cap1(fmtDate(t, { weekday: 'long', day: 'numeric', month: 'long', ...(multiYear ? { year: 'numeric' } : {}) }));
+      return cap1(fmtDate(t, { month: 'long', year: 'numeric' }));
+    };
+    const key = (t) => (stat === 'hour' ? `${dayKey(t)}|${t.getHours()}` : stat === 'day' ? dayKey(t) : `${t.getFullYear()}-${t.getMonth()}`);
+    const idx = new Map(starts.map((t, i) => [key(t), i]));
+    return { start, endEx, stat, n, starts, label, when, index: (t) => idx.get(key(t)) ?? -1 };
   }
-  bucketIndex(R, t) {
-    if (R.stat === 'hour') return Math.floor((t - R.start) / 36e5);
-    if (R.stat === 'day') return Math.round((startOfDay(t) - R.start) / 864e5);
-    return (t.getFullYear() - R.start.getFullYear()) * 12 + t.getMonth() - R.start.getMonth();
-  }
-  async stats(period, offset) {
-    const key = `${period}|${offset}`;
+
+  /* Bilan d'énergie d'une période, à partir des statistiques recorder (comme le tableau Énergie). */
+  async stats(P, stat) {
+    const R = this.rangeSpec(P, stat);
+    const key = `${R.start.getTime()}|${R.endEx.getTime()}|${R.stat}`;
     const hit = this.statsCache.get(key);
-    if (hit && (offset < 0 || Date.now() - hit.at < 300e3)) return hit.data;
+    const live = R.endEx > new Date();
+    if (hit && (!live || Date.now() - hit.at < 120e3)) return hit.data;
     const ids = this.statIds();
     const all = [...new Set([...ids.pv, ...ids.imp, ...ids.exp, ...ids.bd, ...ids.bc, ...(ids.home || [])])];
-    const R = this.periodRange(period, offset);
     if (!all.length) return { R, error: 'Aucune statistique d’énergie : configure le tableau Énergie de HA, ou renseigne les compteurs cumulés (onglet Capteurs).' };
     let res;
     try {
-      res = await this.hass.callWS({
-        type: 'recorder/statistics_during_period', start_time: R.start.toISOString(), end_time: R.end.toISOString(),
+      res = R.start > new Date() ? {} : await this.hass.callWS({
+        type: 'recorder/statistics_during_period', start_time: R.start.toISOString(), end_time: R.endEx.toISOString(),
         statistic_ids: all, period: R.stat, types: ['change'], units: { energy: 'kWh' },
       });
     } catch (e) { return { R, error: `Statistiques indisponibles : ${e?.message || e}` }; }
-    const B = Array.from({ length: R.n }, (_, i) => ({ i, label: R.label(i), pv: 0, imp: 0, exp: 0, bd: 0, bc: 0, has: false }));
+    const B = Array.from({ length: R.n }, (_, i) => ({ i, label: R.label(i), pv: 0, imp: 0, exp: 0, bd: 0, bc: 0, home: 0, has: false }));
     const add = (field, list) => {
       for (const id of list) for (const row of res?.[id] || []) {
-        const s = row.start;
-        const t = typeof s === 'number' ? new Date(s < 1e12 ? s * 1000 : s) : new Date(s);
-        const i = this.bucketIndex(R, t);
-        if (i >= 0 && i < R.n && ok(row.change)) { B[i][field] += row.change; B[i].has = true; }
+        const st = row.start;
+        const t = typeof st === 'number' ? new Date(st < 1e12 ? st * 1000 : st) : new Date(st);
+        const i = R.index(t);
+        if (i >= 0 && ok(row.change)) { B[i][field] += row.change; B[i].has = true; }
       }
     };
     add('pv', ids.pv); add('imp', ids.imp); add('exp', ids.exp); add('bd', ids.bd); add('bc', ids.bc);
     // Consommation mesurée (source « home » du tableau Énergie ou compteur de charge), sinon déduite du bilan
-    for (const b of B) b.home = 0;
     add('home', ids.home || []);
     for (const b of B) {
       b.direct = Math.max(0, b.pv - b.exp - b.bc);
@@ -535,8 +535,100 @@ class Model {
     const pr = this.prices();
     T.cost = T.imp * pr.imp; T.revenue = T.exp * pr.exp; T.avoided = Math.max(0, T.load - T.imp) * pr.imp;
     T.yield = this.kwc() > 0 ? T.pv / this.kwc() : null;
+    T.has = B.some((b) => b.has);
     // Compteurs batterie présents mais toujours à zéro (pas de batterie) : pas de série batterie.
     const data = { R, buckets: B, totals: T, src: ids.src, hasBattery: ids.bd.length + ids.bc.length > 0 && T.bd + T.bc > 0.01 };
+    if (this.statsCache.size > 60) this.statsCache.delete(this.statsCache.keys().next().value);
+    this.statsCache.set(key, { at: Date.now(), data });
+    return data;
+  }
+
+  /* Prévision (kWh) contenue dans une période, et sa courbe en minutes depuis le début de la période. */
+  fcRange(P) {
+    const s = startOfDay(P.start), e = pEndEx(P);
+    const L = (this.fcHours || []).filter((x) => x.t >= s && x.t < e);
+    return {
+      kwh: L.length ? L.reduce((t, x) => t + x.wh, 0) / 1000 : null,
+      curve: L.map((x) => ({ m: (x.t - s) / 60000 + (x.dur * 60) / 2, w: x.wh / x.dur, wh: x.wh })),
+    };
+  }
+
+  /* Puissances sur plusieurs jours : statistiques recorder (moyennes 5 min / heure / jour), comme le
+     graphique de puissance de HA. Repli sur un regroupement plus grossier si le détail a été purgé. */
+  async powerRange(P, grain = powerGrain(P)) {
+    const start = startOfDay(P.start), endEx = pEndEx(P), total = pDays(P) * 1440;
+    const lm = (t) => Math.round((startOfDay(t) - start) / P_DAY) * 1440 + minuteOfDay(t); // minutes « horloge locale » depuis le début
+    const key = `p|${start.getTime()}|${endEx.getTime()}|${grain}`;
+    const live = endEx > new Date();
+    const hit = this.dayCache.get(key);
+    if (hit && (!live || Date.now() - hit.at < 120e3)) return hit.S;
+    const ents = this._seriesRefs();
+    const z = (len) => Array(len).fill(null);
+    if (!ents.length || start > new Date()) {
+      const step = grain === '5minute' ? 5 : grain === 'hour' ? 60 : 1440, len = Math.round(total / step);
+      return { pv: z(len), load: z(len), grid: z(len), batt: z(len), soc: z(len), strings: [], len: 0, step, t0: start, total, res: grain };
+    }
+    const ids = [...new Set(ents.map(([, r]) => r))];
+    const unitOf = (r) => this.hass.states[r]?.attributes?.unit_of_measurement;
+    const fetch = (period) => this.hass.callWS({
+      type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: endEx.toISOString(),
+      statistic_ids: ids, period, types: ['mean', 'max'], units: { power: 'W' },
+    });
+    const order = ['5minute', 'hour', 'day'];
+    let res = null, used = grain;
+    for (let k = order.indexOf(grain); k < order.length; k++) {
+      used = order[k];
+      try { res = await fetch(used); } catch (e) { res = null; }
+      const n = ents.reduce((t, [, r]) => t + (res?.[r]?.length || 0), 0);
+      if (n > 0) break;
+    }
+    const step = used === '5minute' ? 5 : used === 'hour' ? 60 : 1440;
+    const len = Math.round(total / step);
+    const now = new Date();
+    const S = { step, t0: start, total, res: used, len: now >= endEx ? len : Math.min(len, Math.max(0, Math.ceil(lm(now) / step))) };
+    for (const [k, r] of ents) {
+      const sign = k === 'grid' ? this.gridSign() : k === 'batt' ? this.battSign() : 1;
+      const sc = k === 'soc' ? UNIT_SCALE.percent?.[unitOf(r)] ?? 1 : 1;
+      const a = z(len);
+      let peak = null;
+      for (const row of res?.[r] || []) {
+        if (!ok(row.mean)) continue;
+        const t0 = typeof row.start === 'number' ? row.start : Date.parse(row.start);
+        // index par l'heure locale (pas par la durée) pour rester juste aux changements d'heure
+        const t = new Date(t0);
+        const i = Math.floor(lm(t) / step);
+        if (i >= 0 && i < len) a[i] = row.mean * sc * sign;
+        if (k === 'pv' && ok(row.max) && (!peak || row.max > peak.w)) peak = { w: row.max, t };
+      }
+      S[k] = a;
+      if (k === 'pv') S.peak = peak;
+    }
+    S.strings = [];
+    for (let i = 1; i <= this.cfg.install.mppt_count; i++) S.strings.push(S[`s${i}`] || z(len));
+    S.pv = S.pv || z(len); S.grid = S.grid || z(len); S.batt = S.batt || z(len); S.soc = S.soc || z(len);
+    if (!S.load) S.load = S.pv.map((p, i) => (ok(p) && ok(S.grid[i]) ? p + S.grid[i] + (S.batt[i] || 0) : null));
+    if (this.dayCache.size > 30) this.dayCache.delete(this.dayCache.keys().next().value);
+    this.dayCache.set(key, { at: Date.now(), S });
+    return S;
+  }
+
+  /* Énergie produite par chaque MPPT sur une période (moyennes horaires de puissance intégrées). */
+  async stringEnergy(P) {
+    const start = startOfDay(P.start), endEx = pEndEx(P);
+    if (start > new Date()) return null;
+    const refs = [];
+    for (let i = 1; i <= this.cfg.install.mppt_count; i++) { const r = this.ref(`pv${i}_power`); if (r && !r.includes('|')) refs.push([i, r]); }
+    if (!refs.length) return null;
+    const key = `se|${start.getTime()}|${endEx.getTime()}`;
+    const hit = this.statsCache.get(key);
+    if (hit && (endEx < new Date() || Date.now() - hit.at < 300e3)) return hit.data;
+    const res = await this.hass.callWS({
+      type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: endEx.toISOString(),
+      statistic_ids: refs.map(([, r]) => r), period: pDays(P) > 64 ? 'day' : 'hour', types: ['mean'], units: { power: 'W' },
+    }).catch(() => null);
+    const h = pDays(P) > 64 ? 24 : 1;
+    const data = {};
+    for (const [i, r] of refs) { const rows = res?.[r] || []; data[i] = rows.length ? rows.reduce((t, x) => t + (ok(x.mean) ? x.mean : 0), 0) * h / 1000 : null; }
     this.statsCache.set(key, { at: Date.now(), data });
     return data;
   }

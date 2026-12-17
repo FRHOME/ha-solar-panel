@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '2.7.0';
+const VERSION = '3.0.0';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -497,6 +497,168 @@ class ConfigStore {
   }
 }
 /* ======================================================================
+ * Période affichée : reprise à l'identique du sélecteur du tableau Énergie
+ * de Home Assistant (hui-energy-period-selector, calc_date_range, shiftDateRange).
+ * Une période = { start, end } : start à 00:00, end à 23:59:59.999 (jours entiers).
+ * ==================================================================== */
+const PERIOD_PRESETS = [
+  ['today', "Aujourd'hui"], ['yesterday', 'Hier'], ['this_week', 'Cette semaine'], ['this_month', 'Ce mois-ci'],
+  ['this_quarter', 'Ce trimestre'], ['this_year', 'Cette année'], ['now-7d', '7 derniers jours'],
+  ['now-30d', '30 derniers jours'], ['now-365d', '365 derniers jours'], ['now-12m', '12 derniers mois'],
+];
+const P_DAY = 864e5;
+const pEndOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+const pStartOfMonth = (d) => new Date(d.getFullYear(), d.getMonth(), 1);
+const pEndOfMonth = (d) => new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
+const pAddMonths = (d, n) => {
+  const t = new Date(d.getFullYear(), d.getMonth() + n, 1, d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds());
+  t.setDate(Math.min(d.getDate(), daysInMonth(t.getFullYear(), t.getMonth())));
+  return t;
+};
+const pAddDaysKeep = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds());
+/* Nombre de jours entiers entre deux dates (date-fns differenceInDays, sur le calendrier local) */
+const pDiffDays = (a, b) => {
+  const sign = a < b ? -1 : 1;
+  const [x, y] = sign > 0 ? [a, b] : [b, a];
+  let n = Math.round((startOfDay(x) - startOfDay(y)) / P_DAY);
+  if (minuteOfDay(x) * 60e3 + x.getMilliseconds() < minuteOfDay(y) * 60e3 + y.getMilliseconds()) n -= 1;
+  return sign * n;
+};
+/* Mois entiers entre deux dates (date-fns differenceInMonths) */
+const pDiffMonths = (a, b) => {
+  let n = (a.getFullYear() - b.getFullYear()) * 12 + a.getMonth() - b.getMonth();
+  const ta = a.getDate() * P_DAY + (a - startOfDay(a)), tb = b.getDate() * P_DAY + (b - startOfDay(b));
+  if (n > 0 && ta < tb) n -= 1;
+  return n;
+};
+const pIsFirstDayOfMonth = (d) => d.getDate() === 1;
+const pIsLastDayOfMonth = (d) => d.getDate() === daysInMonth(d.getFullYear(), d.getMonth());
+
+/* Plage d'un raccourci, déjà ramenée à des jours entiers (comme après la sélection dans HA). */
+function presetRange(key, now = new Date()) {
+  const t = startOfDay(now);
+  let s, e;
+  switch (key) {
+    case 'yesterday': s = addDays(t, -1); e = s; break;
+    case 'this_week': s = startOfWeek(now); e = addDays(s, 6); break;
+    case 'this_month': s = pStartOfMonth(now); e = pEndOfMonth(now); break;
+    case 'this_quarter': s = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1); e = pEndOfMonth(pAddMonths(s, 2)); break;
+    case 'this_year': s = new Date(now.getFullYear(), 0, 1); e = new Date(now.getFullYear(), 11, 31); break;
+    case 'now-7d': s = addDays(t, -7); e = t; break;
+    case 'now-30d': s = addDays(t, -30); e = t; break;
+    case 'now-365d': s = addDays(t, -365); e = t; break;
+    case 'now-12m': s = pAddMonths(pStartOfMonth(now), -11); e = pEndOfMonth(now); break;
+    default: s = t; e = t;
+  }
+  return { start: startOfDay(s), end: pEndOfDay(e) };
+}
+
+/* Nature de la plage (hui-energy-period-selector._simpleRange) */
+function simpleRange(P) {
+  const { start, end } = P;
+  if (pDiffDays(end, start) === 0) return 'day';
+  if (pIsFirstDayOfMonth(start) && pIsLastDayOfMonth(end)) {
+    const m = pDiffMonths(end, start);
+    if (m === 0) return 'month';
+    if (m === 2 && start.getMonth() % 3 === 0) return 'quarter';
+    if (m === 11) return end.getFullYear() === start.getFullYear() ? 'year' : '12month';
+    return 'months';
+  }
+  return 'other';
+}
+
+/* Période précédente / suivante (shiftDateRange) */
+function shiftRange(P, forward) {
+  const { start, end } = P;
+  if (pIsFirstDayOfMonth(start) && pIsLastDayOfMonth(end)) {
+    const d = (pDiffMonths(end, start) + 1) * (forward ? 1 : -1);
+    return { start: pAddMonths(start, d), end: pEndOfMonth(pAddMonths(end, d)) };
+  }
+  const d = (pDiffDays(end, start) + 1) * (forward ? 1 : -1);
+  return { start: pAddDaysKeep(start, d), end: pAddDaysKeep(end, d) };
+}
+
+/* Bouton « Maintenant » : même type de période, ramenée à aujourd'hui (_pickNow) */
+function nowRange(P, now = new Date()) {
+  const r = simpleRange(P);
+  if (r === 'month') return presetRange('this_month', now);
+  if (r === 'quarter') return presetRange('this_quarter', now);
+  if (r === 'year') return presetRange('this_year', now);
+  if (r === '12month') return presetRange('now-12m', now);
+  if (r === 'months') {
+    const n = pDiffMonths(P.end, P.start);
+    return { start: pAddMonths(pStartOfMonth(now), -n), end: pEndOfMonth(now) };
+  }
+  const ws = startOfWeek(P.end);
+  if (startOfDay(P.start).getTime() === ws.getTime() && P.start.getTime() === ws.getTime() && pEndOfDay(addDays(ws, 6)).getTime() === P.end.getTime()) {
+    return presetRange('this_week', now);
+  }
+  const n = pDiffDays(P.end, P.start);
+  return { start: startOfDay(addDays(now, -n)), end: pEndOfDay(now) };
+}
+
+/* Période de comparaison « période précédente » (energy.ts, CompareMode.PREVIOUS) */
+function compareRange(P) {
+  const { start, end } = P;
+  let s;
+  if (pIsFirstDayOfMonth(start) && pIsLastDayOfMonth(end)) s = pAddMonths(start, -pDiffMonths(end, start) - 1);
+  else s = pAddDaysKeep(start, -(pDiffDays(end, start) + 1));
+  return { start: s, end: new Date(start.getTime() - 1) };
+}
+
+/* Regroupement des statistiques (energy.ts getSuggestedPeriod) */
+function energyGrain(P) {
+  const d = pDiffDays(P.end, P.start);
+  return d > 35 ? 'month' : d > 2 ? 'day' : 'hour';
+}
+function powerGrain(P) {
+  const d = pDiffDays(P.end, P.start);
+  return d > 64 ? 'day' : d > 8 ? 'hour' : '5minute';
+}
+
+const pIncludesNow = (P, now = new Date()) => P.start <= now && now <= P.end;
+const pDays = (P) => Math.round((startOfDay(P.end) - startOfDay(P.start)) / P_DAY) + 1;
+const pIsToday = (P, now = new Date()) => simpleRange(P) === 'day' && dayKey(P.start) === dayKey(now);
+const pEndEx = (P) => addDays(startOfDay(P.end), 1);
+
+/* Libellé du bandeau, comme HA : titre + éventuellement l'année en sous-titre */
+function periodLabel(P, now = new Date()) {
+  const r = simpleRange(P);
+  const y = (d) => `${d.getFullYear()}`;
+  const ms = (d) => fmtDate(d, { month: 'short' });
+  const vs = (d) => fmtDate(d, { day: 'numeric', month: 'short' });
+  let title;
+  if (r === 'year') title = y(P.start);
+  else if (r === '12month' || r === 'months' || r === 'quarter') title = `${ms(P.start)}–${ms(P.end)}`;
+  else if (r === 'month') title = fmtDate(P.start, { month: 'long' });
+  else if (r === 'day') title = fmtDate(P.start, { weekday: 'short', day: 'numeric', month: 'short' });
+  else title = `${vs(P.start)}–${vs(P.end)}`;
+  const showStart = P.start.getFullYear() !== now.getFullYear();
+  const both = P.end.getFullYear() !== P.start.getFullYear();
+  const sub = r !== 'year' && (showStart || both) ? `${y(P.start)}${both ? `–${y(P.end)}` : ''}` : '';
+  return { title, sub, kind: r };
+}
+/* Libellé court pour les titres de cartes (« aujourd'hui », « hier », « décembre 2026 »…) */
+function periodShort(P, now = new Date()) {
+  const r = simpleRange(P);
+  if (r === 'day') {
+    const d = Math.round((startOfDay(P.start) - startOfDay(now)) / P_DAY);
+    if (d === 0) return "aujourd'hui";
+    if (d === -1) return 'hier';
+    if (d === 1) return 'demain';
+  }
+  const L = periodLabel(P, now);
+  return `${L.title}${L.sub ? ` ${L.sub}` : ''}`;
+}
+/* Clé du raccourci correspondant exactement à la plage (pour la mémoriser comme HA), sinon null */
+function presetOf(P, now = new Date()) {
+  for (const [k] of PERIOD_PRESETS) {
+    const R = presetRange(k, now);
+    if (R.start.getTime() === P.start.getTime() && R.end.getTime() === P.end.getTime()) return k;
+  }
+  return null;
+}
+/* ======================================================================
  * Modèle de données : lit hass + config, produit un « instantané »,
  * l'historique du jour, les statistiques long terme (tableau Énergie),
  * la prévision et les alertes.
@@ -966,61 +1128,61 @@ class Model {
     const r = (k) => { const v = this.cfg.entities[k]; return v && !v.includes('|') ? [v] : []; };
     return { pv: r('total_pv'), imp: r('total_import'), exp: r('total_export'), bd: r('total_batt_discharge'), bc: r('total_batt_charge'), home: r('total_load'), src: 'Compteurs cumulés' };
   }
-  periodRange(period, offset) {
-    const now = new Date();
-    let start, end, stat, n, title, label;
-    if (period === 'day') {
-      start = addDays(startOfDay(now), offset); end = addDays(start, 1); stat = 'hour'; n = 24;
-      title = cap1(fmtDate(start, { weekday: 'long', day: 'numeric', month: 'long' }));
-      label = (i) => `${i}h`;
-    } else if (period === 'week') {
-      start = addDays(startOfWeek(now), offset * 7); end = addDays(start, 7); stat = 'day'; n = 7;
-      title = `Semaine du ${fmtDate(start, { day: 'numeric', month: 'long' })}`;
-      label = (i) => cap1(fmtDate(addDays(start, i), { weekday: 'short' }).replace('.', ''));
-    } else if (period === 'month') {
-      start = new Date(now.getFullYear(), now.getMonth() + offset, 1); end = new Date(start.getFullYear(), start.getMonth() + 1, 1); stat = 'day';
-      n = daysInMonth(start.getFullYear(), start.getMonth());
-      title = cap1(fmtDate(start, { month: 'long', year: 'numeric' }));
-      label = (i) => `${i + 1}`;
-    } else {
-      start = new Date(now.getFullYear() + offset, 0, 1); end = new Date(start.getFullYear() + 1, 0, 1); stat = 'month'; n = 12;
-      title = `${start.getFullYear()}`;
-      label = (i) => cap1(fmtDate(new Date(start.getFullYear(), i, 1), { month: 'short' }).replace('.', ''));
-    }
-    return { period, offset, start, end, stat, n, title, label };
+  /* Découpage d'une période en barres, avec le regroupement de HA (heure / jour / mois). */
+  rangeSpec(P, stat = energyGrain(P)) {
+    const start = startOfDay(P.start), endEx = pEndEx(P), starts = [];
+    if (stat === 'hour') for (let d = start; d < endEx; d = addDays(d, 1)) for (let h = 0; h < 24; h++) starts.push(new Date(d.getFullYear(), d.getMonth(), d.getDate(), h));
+    else if (stat === 'day') for (let d = start; d < endEx; d = addDays(d, 1)) starts.push(d);
+    else for (let d = pStartOfMonth(start); d < endEx; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) starts.push(d);
+    const n = starts.length, multiYear = start.getFullYear() !== P.end.getFullYear(), multiMonth = start.getMonth() !== P.end.getMonth() || multiYear;
+    const label = (i) => {
+      const t = starts[i];
+      if (stat === 'hour') return n > 24 && t.getHours() === 0 ? cap1(fmtDate(t, { weekday: 'short', day: 'numeric' }).replace('.', '')) : `${t.getHours()}h`;
+      if (stat === 'day') {
+        if (n <= 7) return cap1(fmtDate(t, { weekday: 'short' }).replace('.', ''));
+        return multiMonth && t.getDate() === 1 ? fmtDate(t, { day: 'numeric', month: 'short' }) : `${t.getDate()}`;
+      }
+      return cap1(fmtDate(t, { month: 'short', ...(multiYear && t.getMonth() === 0 ? { year: '2-digit' } : {}) }).replace('.', ''));
+    };
+    const when = (i) => {
+      const t = starts[i];
+      if (stat === 'hour') return `${n > 24 ? cap1(fmtDate(t, { weekday: 'long', day: 'numeric', month: 'long' })) + ' · ' : ''}${t.getHours()}h – ${t.getHours() + 1}h`;
+      if (stat === 'day') return cap1(fmtDate(t, { weekday: 'long', day: 'numeric', month: 'long', ...(multiYear ? { year: 'numeric' } : {}) }));
+      return cap1(fmtDate(t, { month: 'long', year: 'numeric' }));
+    };
+    const key = (t) => (stat === 'hour' ? `${dayKey(t)}|${t.getHours()}` : stat === 'day' ? dayKey(t) : `${t.getFullYear()}-${t.getMonth()}`);
+    const idx = new Map(starts.map((t, i) => [key(t), i]));
+    return { start, endEx, stat, n, starts, label, when, index: (t) => idx.get(key(t)) ?? -1 };
   }
-  bucketIndex(R, t) {
-    if (R.stat === 'hour') return Math.floor((t - R.start) / 36e5);
-    if (R.stat === 'day') return Math.round((startOfDay(t) - R.start) / 864e5);
-    return (t.getFullYear() - R.start.getFullYear()) * 12 + t.getMonth() - R.start.getMonth();
-  }
-  async stats(period, offset) {
-    const key = `${period}|${offset}`;
+
+  /* Bilan d'énergie d'une période, à partir des statistiques recorder (comme le tableau Énergie). */
+  async stats(P, stat) {
+    const R = this.rangeSpec(P, stat);
+    const key = `${R.start.getTime()}|${R.endEx.getTime()}|${R.stat}`;
     const hit = this.statsCache.get(key);
-    if (hit && (offset < 0 || Date.now() - hit.at < 300e3)) return hit.data;
+    const live = R.endEx > new Date();
+    if (hit && (!live || Date.now() - hit.at < 120e3)) return hit.data;
     const ids = this.statIds();
     const all = [...new Set([...ids.pv, ...ids.imp, ...ids.exp, ...ids.bd, ...ids.bc, ...(ids.home || [])])];
-    const R = this.periodRange(period, offset);
     if (!all.length) return { R, error: 'Aucune statistique d’énergie : configure le tableau Énergie de HA, ou renseigne les compteurs cumulés (onglet Capteurs).' };
     let res;
     try {
-      res = await this.hass.callWS({
-        type: 'recorder/statistics_during_period', start_time: R.start.toISOString(), end_time: R.end.toISOString(),
+      res = R.start > new Date() ? {} : await this.hass.callWS({
+        type: 'recorder/statistics_during_period', start_time: R.start.toISOString(), end_time: R.endEx.toISOString(),
         statistic_ids: all, period: R.stat, types: ['change'], units: { energy: 'kWh' },
       });
     } catch (e) { return { R, error: `Statistiques indisponibles : ${e?.message || e}` }; }
-    const B = Array.from({ length: R.n }, (_, i) => ({ i, label: R.label(i), pv: 0, imp: 0, exp: 0, bd: 0, bc: 0, has: false }));
+    const B = Array.from({ length: R.n }, (_, i) => ({ i, label: R.label(i), pv: 0, imp: 0, exp: 0, bd: 0, bc: 0, home: 0, has: false }));
     const add = (field, list) => {
       for (const id of list) for (const row of res?.[id] || []) {
-        const s = row.start;
-        const t = typeof s === 'number' ? new Date(s < 1e12 ? s * 1000 : s) : new Date(s);
-        const i = this.bucketIndex(R, t);
-        if (i >= 0 && i < R.n && ok(row.change)) { B[i][field] += row.change; B[i].has = true; }
+        const st = row.start;
+        const t = typeof st === 'number' ? new Date(st < 1e12 ? st * 1000 : st) : new Date(st);
+        const i = R.index(t);
+        if (i >= 0 && ok(row.change)) { B[i][field] += row.change; B[i].has = true; }
       }
     };
     add('pv', ids.pv); add('imp', ids.imp); add('exp', ids.exp); add('bd', ids.bd); add('bc', ids.bc);
     // Consommation mesurée (source « home » du tableau Énergie ou compteur de charge), sinon déduite du bilan
-    for (const b of B) b.home = 0;
     add('home', ids.home || []);
     for (const b of B) {
       b.direct = Math.max(0, b.pv - b.exp - b.bc);
@@ -1033,8 +1195,100 @@ class Model {
     const pr = this.prices();
     T.cost = T.imp * pr.imp; T.revenue = T.exp * pr.exp; T.avoided = Math.max(0, T.load - T.imp) * pr.imp;
     T.yield = this.kwc() > 0 ? T.pv / this.kwc() : null;
+    T.has = B.some((b) => b.has);
     // Compteurs batterie présents mais toujours à zéro (pas de batterie) : pas de série batterie.
     const data = { R, buckets: B, totals: T, src: ids.src, hasBattery: ids.bd.length + ids.bc.length > 0 && T.bd + T.bc > 0.01 };
+    if (this.statsCache.size > 60) this.statsCache.delete(this.statsCache.keys().next().value);
+    this.statsCache.set(key, { at: Date.now(), data });
+    return data;
+  }
+
+  /* Prévision (kWh) contenue dans une période, et sa courbe en minutes depuis le début de la période. */
+  fcRange(P) {
+    const s = startOfDay(P.start), e = pEndEx(P);
+    const L = (this.fcHours || []).filter((x) => x.t >= s && x.t < e);
+    return {
+      kwh: L.length ? L.reduce((t, x) => t + x.wh, 0) / 1000 : null,
+      curve: L.map((x) => ({ m: (x.t - s) / 60000 + (x.dur * 60) / 2, w: x.wh / x.dur, wh: x.wh })),
+    };
+  }
+
+  /* Puissances sur plusieurs jours : statistiques recorder (moyennes 5 min / heure / jour), comme le
+     graphique de puissance de HA. Repli sur un regroupement plus grossier si le détail a été purgé. */
+  async powerRange(P, grain = powerGrain(P)) {
+    const start = startOfDay(P.start), endEx = pEndEx(P), total = pDays(P) * 1440;
+    const lm = (t) => Math.round((startOfDay(t) - start) / P_DAY) * 1440 + minuteOfDay(t); // minutes « horloge locale » depuis le début
+    const key = `p|${start.getTime()}|${endEx.getTime()}|${grain}`;
+    const live = endEx > new Date();
+    const hit = this.dayCache.get(key);
+    if (hit && (!live || Date.now() - hit.at < 120e3)) return hit.S;
+    const ents = this._seriesRefs();
+    const z = (len) => Array(len).fill(null);
+    if (!ents.length || start > new Date()) {
+      const step = grain === '5minute' ? 5 : grain === 'hour' ? 60 : 1440, len = Math.round(total / step);
+      return { pv: z(len), load: z(len), grid: z(len), batt: z(len), soc: z(len), strings: [], len: 0, step, t0: start, total, res: grain };
+    }
+    const ids = [...new Set(ents.map(([, r]) => r))];
+    const unitOf = (r) => this.hass.states[r]?.attributes?.unit_of_measurement;
+    const fetch = (period) => this.hass.callWS({
+      type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: endEx.toISOString(),
+      statistic_ids: ids, period, types: ['mean', 'max'], units: { power: 'W' },
+    });
+    const order = ['5minute', 'hour', 'day'];
+    let res = null, used = grain;
+    for (let k = order.indexOf(grain); k < order.length; k++) {
+      used = order[k];
+      try { res = await fetch(used); } catch (e) { res = null; }
+      const n = ents.reduce((t, [, r]) => t + (res?.[r]?.length || 0), 0);
+      if (n > 0) break;
+    }
+    const step = used === '5minute' ? 5 : used === 'hour' ? 60 : 1440;
+    const len = Math.round(total / step);
+    const now = new Date();
+    const S = { step, t0: start, total, res: used, len: now >= endEx ? len : Math.min(len, Math.max(0, Math.ceil(lm(now) / step))) };
+    for (const [k, r] of ents) {
+      const sign = k === 'grid' ? this.gridSign() : k === 'batt' ? this.battSign() : 1;
+      const sc = k === 'soc' ? UNIT_SCALE.percent?.[unitOf(r)] ?? 1 : 1;
+      const a = z(len);
+      let peak = null;
+      for (const row of res?.[r] || []) {
+        if (!ok(row.mean)) continue;
+        const t0 = typeof row.start === 'number' ? row.start : Date.parse(row.start);
+        // index par l'heure locale (pas par la durée) pour rester juste aux changements d'heure
+        const t = new Date(t0);
+        const i = Math.floor(lm(t) / step);
+        if (i >= 0 && i < len) a[i] = row.mean * sc * sign;
+        if (k === 'pv' && ok(row.max) && (!peak || row.max > peak.w)) peak = { w: row.max, t };
+      }
+      S[k] = a;
+      if (k === 'pv') S.peak = peak;
+    }
+    S.strings = [];
+    for (let i = 1; i <= this.cfg.install.mppt_count; i++) S.strings.push(S[`s${i}`] || z(len));
+    S.pv = S.pv || z(len); S.grid = S.grid || z(len); S.batt = S.batt || z(len); S.soc = S.soc || z(len);
+    if (!S.load) S.load = S.pv.map((p, i) => (ok(p) && ok(S.grid[i]) ? p + S.grid[i] + (S.batt[i] || 0) : null));
+    if (this.dayCache.size > 30) this.dayCache.delete(this.dayCache.keys().next().value);
+    this.dayCache.set(key, { at: Date.now(), S });
+    return S;
+  }
+
+  /* Énergie produite par chaque MPPT sur une période (moyennes horaires de puissance intégrées). */
+  async stringEnergy(P) {
+    const start = startOfDay(P.start), endEx = pEndEx(P);
+    if (start > new Date()) return null;
+    const refs = [];
+    for (let i = 1; i <= this.cfg.install.mppt_count; i++) { const r = this.ref(`pv${i}_power`); if (r && !r.includes('|')) refs.push([i, r]); }
+    if (!refs.length) return null;
+    const key = `se|${start.getTime()}|${endEx.getTime()}`;
+    const hit = this.statsCache.get(key);
+    if (hit && (endEx < new Date() || Date.now() - hit.at < 300e3)) return hit.data;
+    const res = await this.hass.callWS({
+      type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: endEx.toISOString(),
+      statistic_ids: refs.map(([, r]) => r), period: pDays(P) > 64 ? 'day' : 'hour', types: ['mean'], units: { power: 'W' },
+    }).catch(() => null);
+    const h = pDays(P) > 64 ? 24 : 1;
+    const data = {};
+    for (const [i, r] of refs) { const rows = res?.[r] || []; data[i] = rows.length ? rows.reduce((t, x) => t + (ok(x.mean) ? x.mean : 0), 0) * h / 1000 : null; }
     this.statsCache.set(key, { at: Date.now(), data });
     return data;
   }
@@ -1486,6 +1740,32 @@ class DemoHass {
         return out;
       }
       case 'recorder/statistics_during_period': {
+        if ((m.types || []).includes('mean')) {
+          // Statistiques de puissance (moyenne / max par 5 min, heure ou jour), comme le recorder
+          const start = new Date(m.start_time), end = new Date(m.end_time), now = new Date();
+          const step = m.period === '5minute' ? 5 : m.period === 'hour' ? 60 : 1440, g = step / STEP;
+          const out = {};
+          for (const id of m.statistic_ids) out[id] = [];
+          for (let d = startOfDay(start); d < end && d <= now; d = addDays(d, 1)) {
+            if (d < addDays(startOfDay(now), m.period === '5minute' ? -10 : -400)) continue;
+            const isToday = dayKey(d) === dayKey(now), A = this.sim(d, isToday), lim = isToday ? Math.floor(this.minute / STEP) : N - 1;
+            const f = {
+              [`sensor.${P}pv_power`]: A.pv, [`sensor.${P}load_power`]: A.load, [`sensor.${P}grid_power`]: A.grid, [`sensor.${P}external_power`]: A.grid,
+              [`sensor.${P}battery_power`]: this.battery ? A.batt : null, [`sensor.${P}battery`]: this.battery ? A.soc : null,
+              ...Object.fromEntries([1, 2, 3, 4].map((k) => [`sensor.${P}pv${k}_power`, this.mpptArrays(A)[k]])),
+            };
+            for (let j = 0; j * g <= lim; j++) {
+              const t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, j * step).getTime();
+              for (const id of m.statistic_ids) {
+                const arr = f[id]; if (!arr) continue;
+                const sl = arr.slice(j * g, Math.min((j + 1) * g, lim + 1));
+                if (!sl.length) continue;
+                out[id].push({ start: t, end: t + step * 60000, mean: sl.reduce((a, b) => a + b, 0) / sl.length, max: Math.max(...sl), min: Math.min(...sl) });
+              }
+            }
+          }
+          return out;
+        }
         const fld = { total_production: 'pv', total_energy_import: 'imp', total_energy_export: 'exp', total_battery_charge: 'bc', total_battery_discharge: 'bd', total_load_consumption: 'load' };
         const start = new Date(m.start_time), end = new Date(m.end_time), now = new Date();
         const out = {};
@@ -1857,6 +2137,65 @@ textarea.json { width:100%; height:260px; font-family: ui-monospace, SFMono-Regu
 .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--surface-3); color:var(--text); border:1px solid var(--border); padding:10px 16px; border-radius:12px; box-shadow:var(--shadow); font-size:13px; z-index:200; max-width:90vw; }
 .toast.err { border-color:var(--crit); }
 footer { text-align:center; color:var(--muted); font-size:11px; padding:0 0 24px; }
+/* ------- Bandeau de période (comme le tableau Énergie de HA) ------- */
+.pbar { position:sticky; bottom:0; z-index:25; display:flex; justify-content:center; padding:8px 12px calc(10px + env(safe-area-inset-bottom)); pointer-events:none; }
+.pb-in { pointer-events:auto; position:relative; width:min(100%, 600px); display:flex; align-items:center; gap:2px; background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:4px 6px 4px 4px; box-shadow:0 6px 24px rgba(0,0,0,.28); }
+.root[data-theme="light"] .pb-in { box-shadow:0 6px 24px rgba(0,0,0,.12); }
+.pb-date { flex:1; min-width:0; display:flex; align-items:center; gap:12px; background:none; border:0; border-radius:10px; padding:6px 10px; cursor:pointer; text-align:left; }
+@media (hover:hover) { .pb-date:hover { background:var(--surface-2); } }
+.pb-cal { color:var(--text-2); display:flex; }
+.pb-t { display:flex; flex-direction:column; min-width:0; }
+.pb-t b { font-size:16px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pb-t small { font-size:12px; color:var(--muted); }
+.pb-spin { width:16px; height:16px; border:2px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:pbspin .8s linear infinite; flex:none; }
+@keyframes pbspin { to { transform:rotate(360deg); } }
+.pb-acts { display:flex; align-items:center; gap:2px; flex:none; }
+.pb-now { border:0; border-radius:999px; padding:6px 12px; font-size:13px; font-weight:600; cursor:pointer; background:color-mix(in srgb, var(--accent) 18%, transparent); color:var(--accent); margin-right:4px; }
+.pb-now:hover { background:color-mix(in srgb, var(--accent) 28%, transparent); }
+.pb-ib { width:40px; height:40px; border:0; border-radius:50%; background:none; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; color:var(--text-2); }
+.pb-ib:hover { background:var(--surface-2); color:var(--text); }
+.pb-ib:focus-visible, .pb-date:focus-visible, .pb-now:focus-visible, .pb-d:focus-visible, .pb-pre:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.pb-backdrop { position:fixed; inset:0; background:transparent; pointer-events:auto; z-index:-1; }
+.pb-backdrop.dim { background:rgba(0,0,0,.32); }
+.pb-menu { position:absolute; right:0; bottom:calc(100% + 8px); min-width:240px; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:6px; box-shadow:var(--shadow); display:flex; flex-direction:column; z-index:2; }
+.pb-menu button { display:flex; align-items:center; gap:12px; border:0; background:none; text-align:left; padding:10px 12px; border-radius:8px; cursor:pointer; font-size:14px; }
+.pb-menu button:hover { background:var(--surface-2); }
+.pb-menu svg { color:var(--text-2); }
+.pb-pop { position:absolute; left:0; bottom:calc(100% + 8px); background:var(--surface); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow); z-index:2; overflow:hidden; width:min(470px, calc(100vw - 24px)); }
+.pb-body { display:flex; }
+.pb-presets { display:flex; flex-direction:column; border-right:1px solid var(--border); padding:8px 0; width:162px; flex:none; }
+.pb-pre { border:0; background:none; text-align:left; padding:11px 14px; font-size:13.5px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pb-pre:hover { background:var(--surface-2); }
+.pb-calbox { flex:1; padding:10px 12px 6px; min-width:0; }
+.pb-calh { display:flex; align-items:center; gap:2px; margin-bottom:6px; }
+.pb-calh b { flex:1; text-align:center; font-size:14px; font-weight:650; }
+.pb-calh .pb-ib { width:34px; height:34px; }
+.pb-grid { display:grid; grid-template-columns:repeat(7, 1fr); row-gap:4px; }
+.pb-wd { text-align:center; font-size:11.5px; color:var(--muted); font-weight:600; padding:6px 0; }
+.pb-d { border:0; background:none; padding:0; height:36px; cursor:pointer; display:flex; align-items:center; justify-content:center; font-size:13.5px; position:relative; }
+.pb-d span { width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; position:relative; z-index:1; }
+.pb-d:hover span { background:var(--surface-2); }
+.pb-d.out { color:var(--muted); opacity:.55; }
+.pb-d.today span { box-shadow:inset 0 0 0 1px var(--text-2); }
+.pb-d.in { background:color-mix(in srgb, var(--accent) 18%, transparent); }
+.pb-d.s { border-radius:18px 0 0 18px; } .pb-d.e { border-radius:0 18px 18px 0; } .pb-d.s.e { border-radius:18px; }
+.pb-d.s span, .pb-d.e span { background:var(--accent); color:#fff; box-shadow:none; }
+.pb-foot { display:flex; justify-content:flex-end; gap:8px; padding:10px 12px; border-top:1px solid var(--border); }
+.pb-txt { border:0; background:none; color:var(--accent); font-weight:600; padding:9px 14px; border-radius:999px; cursor:pointer; }
+.pb-txt:hover { background:color-mix(in srgb, var(--accent) 12%, transparent); }
+.pb-ok { border:0; background:var(--accent); color:#fff; font-weight:600; padding:9px 18px; border-radius:999px; cursor:pointer; }
+.pb-ok[disabled] { opacity:.5; cursor:default; }
+.pb-pop.narrow { width:calc(100vw - 24px); max-width:470px; }
+.pb-pop.narrow .pb-body { flex-direction:column; }
+.pb-pop.narrow .pb-presets { flex-direction:row; width:auto; overflow-x:auto; border-right:0; border-bottom:1px solid var(--border); padding:8px; gap:6px; scrollbar-width:none; }
+.pb-pop.narrow .pb-pre { border:1px solid var(--border); border-radius:999px; padding:7px 12px; flex:none; }
+/* Cartes « en direct » quand on consulte une autre période */
+.livebadge { display:none; }
+.root.past .card[data-live] > .livebadge { display:inline-flex; position:absolute; top:-10px; right:16px; z-index:1; }
+.root.past .livebadge, .livebadge.inl { align-items:center; gap:4px; font-size:11px; font-weight:650; letter-spacing:.02em; padding:2px 9px; border-radius:999px; color:var(--crit); background:var(--surface); border:1px solid color-mix(in srgb, var(--crit) 45%, var(--border)); }
+.livebadge.inl { display:inline-flex; }
+.tg i.dot3 { background:repeating-linear-gradient(90deg,var(--text-2) 0 2px,transparent 2px 5px); }
+b.strE { color:var(--solar); font-weight:650; }
 `;
 /* ======================== Icônes & graphiques ======================== */
 const ray = (r1, r2) => [0, 45, 90, 135, 180, 225, 270, 315].map((a) => { const r = (a * Math.PI) / 180; return `<line x1="${(r1 * Math.cos(r)).toFixed(1)}" y1="${(r1 * Math.sin(r)).toFixed(1)}" x2="${(r2 * Math.cos(r)).toFixed(1)}" y2="${(r2 * Math.sin(r)).toFixed(1)}"/>`; }).join('');
@@ -1881,41 +2220,67 @@ const ICON = {
 const LOAD_ICONS = { heater: 'Chauffe-eau', ac: 'Climatisation', ev: 'Véhicule électrique', pump: 'Pompe / piscine', plug: 'Prise / appareil', bolt: 'Autre' };
 const icon = (name, size = 20, sw = 1.8) => `<svg width="${size}" height="${size}" viewBox="-14 -14 28 28" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${ICON[name] || ICON.bolt}</svg>`;
 
-/* Tracés limités à la plage visible [a, b] (minutes), avec un point de marge de chaque côté. */
-function pathOf(arr, x, y, a = 0, b = 1440) {
+/* Tracés limités à la plage visible [a, b] (minutes depuis le début de la période), avec un point de marge
+   de chaque côté. st = pas des données en minutes (5 min, 1 h ou 1 jour). */
+function pathOf(arr, x, y, a = 0, b = 1440, st = STEP) {
   let d = '', pen = false;
-  const i0 = Math.max(0, Math.floor(a / STEP) - 1), i1 = Math.min((arr?.length || 0) - 1, Math.ceil(b / STEP) + 1);
+  const i0 = Math.max(0, Math.floor(a / st) - 1), i1 = Math.min((arr?.length || 0) - 1, Math.ceil(b / st) + 1);
   for (let i = i0; i <= i1; i++) {
     const v = arr[i];
     if (!ok(v)) { pen = false; continue; }
-    d += `${pen ? 'L' : 'M'}${x(i * STEP + STEP / 2).toFixed(1)},${y(v).toFixed(1)}`; pen = true;
+    d += `${pen ? 'L' : 'M'}${x(i * st + st / 2).toFixed(1)},${y(v).toFixed(1)}`; pen = true;
   }
   return d;
 }
-function areaOf(arr, x, y, a = 0, b = 1440) {
+function areaOf(arr, x, y, a = 0, b = 1440, st = STEP) {
   if (!arr?.length) return '';
-  const i0 = Math.max(0, Math.floor(a / STEP) - 1), i1 = Math.min(arr.length - 1, Math.ceil(b / STEP) + 1);
+  const i0 = Math.max(0, Math.floor(a / st) - 1), i1 = Math.min(arr.length - 1, Math.ceil(b / st) + 1);
   if (i1 < i0) return '';
-  const pts = [];
-  for (let i = i0; i <= i1; i++) pts.push(`${x(i * STEP + STEP / 2).toFixed(1)},${y(ok(arr[i]) ? Math.max(0, arr[i]) : 0).toFixed(1)}`);
-  return `M${x(i0 * STEP + STEP / 2).toFixed(1)},${y(0).toFixed(1)}L${pts.join('L')}L${x(i1 * STEP + STEP / 2).toFixed(1)},${y(0).toFixed(1)}Z`;
+  // aire découpée là où les données manquent (futur, trous)
+  let d = '', run = [];
+  const flush = () => { if (run.length) { d += `M${run[0][0]},${y(0).toFixed(1)}L${run.map((p) => p.join(',')).join('L')}L${run[run.length - 1][0]},${y(0).toFixed(1)}Z`; run = []; } };
+  for (let i = i0; i <= i1; i++) {
+    if (!ok(arr[i])) { flush(); continue; }
+    run.push([x(i * st + st / 2).toFixed(1), y(Math.max(0, arr[i])).toFixed(1)]);
+  }
+  flush();
+  return d;
 }
-/* Graduations horaires adaptées au zoom (au moins ~64 px entre deux étiquettes). */
-function timeTicks(a, b, pw) {
-  const span = b - a;
-  const step = [5, 10, 15, 30, 60, 120, 180, 240, 360].find((st) => (pw * st) / span >= 64) || 360;
-  const out = [];
-  for (let m = Math.ceil(a / step) * step; m <= b + 1e-6; m += step) out.push({ m, l: step < 60 || m % 60 ? fmtHM(m) : `${Math.floor(m / 60)}h` });
+/* Graduations adaptées au zoom (au moins ~64 px entre deux étiquettes), sur une ou plusieurs journées. */
+function timeTicks(a, b, pw, t0 = null) {
+  const span = b - a, out = [];
+  const dayOf = (m) => (t0 ? addDays(t0, Math.floor(m / 1440)) : null);
+  if (span > 60 * 1440 && t0) {
+    // plusieurs mois : un repère par mois (ou tous les 2, 3, 6 mois)
+    const every = [1, 2, 3, 6, 12].find((k) => (pw * 30.4 * 1440 * k) / span >= 64) || 12;
+    for (let d = pStartOfMonth(dayOf(a)); ; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+      const m = Math.round((d - t0) / P_DAY) * 1440;
+      if (m > b) break;
+      if (m >= a && d.getMonth() % every === 0) out.push({ m, l: cap1(fmtDate(d, { month: 'short', ...(d.getMonth() === 0 ? { year: '2-digit' } : {}) }).replace('.', '')) });
+    }
+    return out;
+  }
+  const step = [5, 10, 15, 30, 60, 120, 180, 240, 360, 720, 1440, 2880, 10080, 20160].find((st) => (pw * st) / span >= 64) || 20160;
+  for (let m = Math.ceil(a / step) * step; m <= b + 1e-6; m += step) {
+    let l;
+    if (m % 1440 === 0 && t0 && (step >= 720 || span > 1440 || m > 0)) {
+      const d = dayOf(m);
+      l = step >= 10080 ? fmtDate(d, { day: 'numeric', month: 'short' }) : cap1(fmtDate(d, { weekday: 'short', day: 'numeric' }).replace('.', ''));
+      if (span <= 1440 && step < 720) l = `${l} 0h`;
+    } else l = step < 60 || m % 60 ? fmtHM(m % 1440) : `${Math.floor((m % 1440) / 60)}h`;
+    out.push({ m, l });
+  }
   return out;
 }
 const DAY_GEO = { H: 250, ml: 44, mr: 12, mt: 18, mb: 24 };
 
 /* Courbe d'une journée : une seule échelle (kW), recalée sur la plage visible [a, b]. */
-function dayChartSVG({ w, S, fc, minute, tg, sun, a = 0, b = 1440, sel }) {
+function dayChartSVG({ w, S, fc, minute, tg, sun, a = 0, b = 1440, sel, prev }) {
+  const st = S.step || STEP;
   const { H, ml, mr, mt, mb } = DAY_GEO, pw = w - ml - mr, ph = H - mt - mb;
   const imp = (S.grid || []).map((v) => (ok(v) ? Math.max(0, v) : null));
   const exp = (S.grid || []).map((v) => (ok(v) ? Math.max(0, -v) : null));
-  const i0 = Math.max(0, Math.floor(a / STEP)), i1 = Math.ceil(b / STEP);
+  const i0 = Math.max(0, Math.floor(a / st)), i1 = Math.ceil(b / st);
   const vis = [];
   const take = (arr) => { for (let i = i0; i <= i1 && i < (arr?.length || 0); i++) if (ok(arr[i])) vis.push(arr[i]); };
   if (tg.pv) take(S.pv);
@@ -1923,24 +2288,26 @@ function dayChartSVG({ w, S, fc, minute, tg, sun, a = 0, b = 1440, sel }) {
   if (tg.forecast) fc.forEach((p) => { if (p.m >= a - 60 && p.m <= b + 60) vis.push(p.w); });
   if (tg.import) take(imp);
   if (tg.export) take(exp);
+  if (prev && tg.pv) take(prev);
   const ax = niceAxis((Math.max(400, ...vis) / 1000) * 1.06);
   const x = (m) => ml + ((m - a) / (b - a)) * pw;
   const y = (wv) => mt + ph - (wv / 1000 / ax.max) * ph;
   let g = '';
   for (let v = 0; v <= ax.max + 1e-9; v += ax.step) g += `<line class="gridl" x1="${ml}" x2="${w - mr}" y1="${y(v * 1000)}" y2="${y(v * 1000)}"/><text x="${ml - 8}" y="${y(v * 1000) + 4}" text-anchor="end">${nf1.format(v).replace(/,0$/, '')}</text>`;
-  const xt = timeTicks(a, b, pw).map((t) => { const xx = x(t.m), an = xx < ml + 16 ? 'start' : xx > w - mr - 16 ? 'end' : 'middle'; return `<text x="${xx.toFixed(1)}" y="${H - 6}" text-anchor="${an}">${t.l}</text>`; }).join('');
+  const xt = timeTicks(a, b, pw, S.t0).map((t) => { const xx = x(t.m), an = xx < ml + 16 ? 'start' : xx > w - mr - 16 ? 'end' : 'middle'; return `<text x="${xx.toFixed(1)}" y="${H - 6}" text-anchor="${an}">${t.l}</text>`; }).join('');
   const band = sun ? `<rect x="${x(sun.sr)}" y="${mt}" width="${Math.max(0, x(sun.ss) - x(sun.sr))}" height="${ph}" fill="var(--solar)" opacity=".045"/>` : '';
   const fcPts = fc.filter((p) => p.m >= a - 90 && p.m <= b + 90);
   const fcPath = fcPts.length ? 'M' + fcPts.map((p) => `${x(p.m).toFixed(1)},${y(p.w).toFixed(1)}`).join('L') : '';
   const parts = [];
-  if (tg.pv) parts.push(`<path d="${areaOf(S.pv, x, y, a, b)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y, a, b)}" fill="none" stroke="var(--solar)" stroke-width="2" stroke-linejoin="round"/>`);
+  if (prev && tg.pv) parts.push(`<path d="${pathOf(prev, x, y, a, b, st)}" fill="none" stroke="var(--text-2)" stroke-width="1.5" stroke-dasharray="1 3" stroke-linecap="round" opacity=".8"/>`);
+  if (tg.pv) parts.push(`<path d="${areaOf(S.pv, x, y, a, b, st)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y, a, b, st)}" fill="none" stroke="var(--solar)" stroke-width="2" stroke-linejoin="round"/>`);
   if (tg.forecast && fcPath) parts.push(`<path d="${fcPath}" fill="none" stroke="var(--solar)" stroke-width="1.6" stroke-dasharray="5 4" opacity=".9"/>`);
-  if (tg.import) parts.push(`<path d="${pathOf(imp, x, y, a, b)}" fill="none" stroke="var(--gridc)" stroke-width="2"/>`);
-  if (tg.export) parts.push(`<path d="${pathOf(exp, x, y, a, b)}" fill="none" stroke="var(--gridc)" stroke-width="2" stroke-dasharray="2 3"/>`);
-  if (tg.load) parts.push(`<path d="${pathOf(S.load, x, y, a, b)}" fill="none" stroke="var(--home)" stroke-width="2" stroke-linejoin="round"/>`);
+  if (tg.import) parts.push(`<path d="${pathOf(imp, x, y, a, b, st)}" fill="none" stroke="var(--gridc)" stroke-width="2"/>`);
+  if (tg.export) parts.push(`<path d="${pathOf(exp, x, y, a, b, st)}" fill="none" stroke="var(--gridc)" stroke-width="2" stroke-dasharray="2 3"/>`);
+  if (tg.load) parts.push(`<path d="${pathOf(S.load, x, y, a, b, st)}" fill="none" stroke="var(--home)" stroke-width="2" stroke-linejoin="round"/>`);
   const now = ok(minute) && minute >= a && minute <= b ? `<line class="nowline" x1="${x(minute)}" x2="${x(minute)}" y1="${mt}" y2="${mt + ph}"/>` : '';
   const selR = sel ? `<rect x="${Math.min(x(sel[0]), x(sel[1]))}" y="${mt}" width="${Math.abs(x(sel[1]) - x(sel[0]))}" height="${ph}" fill="var(--text)" opacity=".08" stroke="var(--text-2)" stroke-dasharray="3 3"/>` : '';
-  const svg = `<svg viewBox="0 0 ${w} ${H}" height="${H}" role="img" aria-label="Puissances de la journée, de ${fmtHM(a)} à ${fmtHM(Math.min(b, 1439))}">
+  const svg = `<svg viewBox="0 0 ${w} ${H}" height="${H}" role="img" aria-label="Courbe de puissance">
     <defs><clipPath id="dayClip"><rect x="${ml}" y="0" width="${pw}" height="${H}"/></clipPath></defs>
     <g class="axis">${g}${xt}<text x="${ml - 8}" y="8" text-anchor="end">kW</text></g>
     <g clip-path="url(#dayClip)">${band}${parts.join('')}${now}${selR}</g>
@@ -1950,14 +2317,15 @@ function dayChartSVG({ w, S, fc, minute, tg, sun, a = 0, b = 1440, sel }) {
 /* Vue d'ensemble de la journée avec la fenêtre visible (glisser pour se déplacer). */
 const NAV_H = 38;
 function navSVG({ w, S, a, b, minute, fc = [] }) {
+  const st = S.step || STEP, T = S.total || 1440;
   const ml = DAY_GEO.ml, mr = DAY_GEO.mr, pw = w - ml - mr, H = NAV_H, mt = 3, ph = H - 6;
   const mx = Math.max(400, ...(S.pv || []).filter(ok), ...(S.load || []).filter(ok), ...fc.map((p) => p.w));
-  const x = (m) => ml + (m / 1440) * pw, y = (v) => mt + ph - (Math.max(0, v) / mx) * ph;
-  const xa = x(a), xb = x(b), full = a <= 0 && b >= 1440;
+  const x = (m) => ml + (m / T) * pw, y = (v) => mt + ph - (Math.max(0, v) / mx) * ph;
+  const xa = x(a), xb = x(b), full = a <= 0 && b >= T;
   return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-hidden="true">
     <rect x="${ml}" y="${mt}" width="${pw}" height="${ph}" rx="6" fill="var(--surface-2)"/>
-    <path d="${areaOf(S.pv, x, y)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y)}" fill="none" stroke="var(--solar)" stroke-width="1.2"/>
-    <path d="${pathOf(S.load, x, y)}" fill="none" stroke="var(--home)" stroke-width="1" opacity=".8"/>
+    <path d="${areaOf(S.pv, x, y, 0, T, st)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y, 0, T, st)}" fill="none" stroke="var(--solar)" stroke-width="1.2"/>
+    <path d="${pathOf(S.load, x, y, 0, T, st)}" fill="none" stroke="var(--home)" stroke-width="1" opacity=".8"/>
     ${fc.length ? `<path d="M${fc.map((p) => `${x(p.m).toFixed(1)},${y(p.w).toFixed(1)}`).join('L')}" fill="none" stroke="var(--solar)" stroke-width="1" stroke-dasharray="3 3"/>` : ''}
     ${ok(minute) ? `<line x1="${x(minute)}" x2="${x(minute)}" y1="${mt}" y2="${mt + ph}" stroke="var(--crit)" stroke-width="1.2"/>` : ''}
     ${full ? '' : `<rect x="${ml}" y="${mt}" width="${Math.max(0, xa - ml)}" height="${ph}" fill="var(--surface)" opacity=".72"/><rect x="${xb}" y="${mt}" width="${Math.max(0, ml + pw - xb)}" height="${ph}" fill="var(--surface)" opacity=".72"/>`}
@@ -1966,10 +2334,10 @@ function navSVG({ w, S, a, b, minute, fc = [] }) {
     <rect data-nav="r" x="${xb - 5}" y="${mt + ph / 2 - 9}" width="10" height="18" rx="3" fill="var(--surface)" stroke="var(--text-2)" stroke-width="1.2"/>
   </svg>`;
 }
-function socSVG({ w, soc, minute, reserve, a = 0, b = 1440 }) {
+function socSVG({ w, soc, minute, reserve, a = 0, b = 1440, st = STEP }) {
   const H = 78, ml = DAY_GEO.ml, mr = DAY_GEO.mr, mt = 6, ph = H - mt - 16, pw = w - ml - mr;
   const x = (m) => ml + ((m - a) / (b - a)) * pw, y = (v) => mt + ph - (v / 100) * ph;
-  const line = pathOf(soc, x, y, a, b);
+  const line = pathOf(soc, x, y, a, b, st);
   const area = line ? `${line}L${line.match(/([\d.]+),[\d.]+$/)?.[1] || ml},${y(0)}L${line.match(/^M([\d.]+)/)?.[1] || ml},${y(0)}Z` : '';
   return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-label="État de charge de la batterie">
     <defs><clipPath id="socClip"><rect x="${ml}" y="0" width="${pw}" height="${H}"/></clipPath></defs>
@@ -2014,12 +2382,13 @@ const botRound = (x, y, w, h, r = 4) => {
   const rr = Math.min(r, h, w / 2);
   return `M${x},${y}H${x + w}V${y + h - rr}Q${x + w},${y + h} ${x + w - rr},${y + h}H${x + rr}Q${x},${y + h} ${x},${y + h - rr}Z`;
 };
-function histMirrorSVG({ w, buckets, hasBattery }) {
+function histMirrorSVG({ w, buckets, hasBattery, prev }) {
   const H = 300, ml = 40, mr = 6, mt = 22, mb = 24, pw = w - ml - mr, ph = H - mt - mb;
   const noB = ([k]) => hasBattery || (k !== 'bc' && k !== 'bd');
   const up = HIST_UP.filter(noB), dn = HIST_DOWN.filter(noB);
   const tot = (b, st) => st.reduce((s, [k]) => s + Math.max(0, b[k] || 0), 0);
-  const maxU = Math.max(0.2, ...buckets.map((b) => tot(b, up))), maxD = Math.max(0.2, ...buckets.map((b) => tot(b, dn)));
+  const P = prev || [];
+  const maxU = Math.max(0.2, ...buckets.map((b) => tot(b, up)), ...P.map((b) => (b ? tot(b, up) : 0))), maxD = Math.max(0.2, ...buckets.map((b) => tot(b, dn)), ...P.map((b) => (b ? tot(b, dn) : 0)));
   const ax = niceAxis(Math.max(maxU, maxD) * 1.05);
   // l'axe zéro est placé selon les maxima de chaque côté (avec un minimum de 25 % pour chaque moitié)
   const nu = Math.max(1, Math.ceil((maxU * 1.05) / ax.step)), nd = Math.max(1, Math.ceil((maxD * 1.05) / ax.step));
@@ -2029,10 +2398,21 @@ function histMirrorSVG({ w, buckets, hasBattery }) {
   for (let k = 1; k <= nd; k++) { const yy = y0 + k * ax.step * sd; g += `<line class="gridl" x1="${ml}" x2="${w - mr}" y1="${yy}" y2="${yy}"/><text x="${ml - 6}" y="${yy + 4}" text-anchor="end">${fmtKWhShort(k * ax.step)}</text>`; }
   g += `<line x1="${ml}" x2="${w - mr}" y1="${y0}" y2="${y0}" stroke="var(--text-2)" stroke-width="1"/><text x="${ml - 6}" y="${y0 + 4}" text-anchor="end">0</text>`;
   const n = buckets.length, bw = pw / n, gap = Math.max(2, Math.min(12, bw * 0.3));
-  const every = n > 24 ? 5 : n > 12 ? 3 : 1;
+  const every = Math.max(1, Math.ceil(n / Math.max(1, pw / 42)));
   let bars = '';
   buckets.forEach((b, i) => {
-    const bx = ml + i * bw + gap / 2, bwi = Math.max(1, bw - gap), r = Math.min(4, bwi / 2);
+    let bx = ml + i * bw + gap / 2, bwi = Math.max(1, bw - gap);
+    if (prev) {
+      // comparaison : période précédente en barre grisée à gauche, comme le tableau Énergie
+      const gw = Math.max(1, bwi * 0.4), pb = P[i];
+      if (pb) {
+        const vu = tot(pb, up) * su, vd = tot(pb, dn) * sd;
+        if (vu > 0.5) bars += `<path d="${topRound(bx, y0 - vu, gw, vu, Math.min(3, gw / 2))}" fill="var(--text-2)" fill-opacity=".28"/>`;
+        if (vd > 0.5) bars += `<path d="${botRound(bx, y0, gw, vd, Math.min(3, gw / 2))}" fill="var(--text-2)" fill-opacity=".28"/>`;
+      }
+      bx += gw + 1; bwi = Math.max(1, bwi - gw - 1);
+    }
+    const r = Math.min(4, bwi / 2);
     for (const [st, dir] of [[up, -1], [dn, 1]]) {
       const vis = st.filter(([k]) => (b[k] || 0) > 0.0005);
       let acc = 0;
@@ -2046,29 +2426,36 @@ function histMirrorSVG({ w, buckets, hasBattery }) {
         bars += last ? `<path d="${dir < 0 ? topRound(bx, yy, bwi, h, r) : botRound(bx, yy, bwi, h, r)}" fill="${col}"${fo}/>` : `<rect x="${bx}" y="${yy}" width="${bwi}" height="${h}" fill="${col}"${fo}/>`;
       });
     }
-    if (i % every === 0 || n <= 12) bars += `<text x="${bx + bwi / 2}" y="${H - 6}" text-anchor="middle">${esc(b.label)}</text>`;
+    if (i % every === 0) bars += `<text x="${ml + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(b.label)}</text>`;
     bars += `<rect class="bar-hit" data-i="${i}" x="${ml + i * bw}" y="${mt}" width="${bw}" height="${ph}"/>`;
   });
   const side = `<text x="${ml + 4}" y="${mt - 8}" class="hside">▲ Production</text><text x="${ml + 4}" y="${mt + ph + 0}" class="hside" dy="-4">▼ Consommation</text>`;
   return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-label="Historique : production au-dessus de l'axe, consommation en dessous"><g class="axis">${g}${bars}<text x="${ml - 6}" y="8" text-anchor="end">kWh</text></g>${side}</svg>`;
 }
-function histSVG({ w, buckets, mode, hasBattery }) {
-  if (mode === 'both') return histMirrorSVG({ w, buckets, hasBattery });
+function histSVG({ w, buckets, mode, hasBattery, prev }) {
+  if (mode === 'both') return histMirrorSVG({ w, buckets, hasBattery, prev });
   const H = 236, ml = 40, mr = 6, mt = 20, mb = 24, pw = w - ml - mr, ph = H - mt - mb;
   const noB = ([k]) => hasBattery || (k !== 'bc' && k !== 'bd');
   const segs = HIST_MODES[mode].segs.filter(noB);
   const stacks = [segs.map(([k, , c]) => [k, c, 1])];
-  const tot = buckets.map((b) => Math.max(...stacks.map((st) => st.reduce((s, [k]) => s + Math.max(0, b[k] || 0), 0))));
-  const ax = niceAxis(Math.max(0.5, ...tot) * 1.05);
+  const sumOf = (b) => (b ? Math.max(...stacks.map((st) => st.reduce((s, [k]) => s + Math.max(0, b[k] || 0), 0))) : 0);
+  const tot = buckets.map(sumOf), ptot = (prev || []).map(sumOf);
+  const ax = niceAxis(Math.max(0.5, ...tot, ...ptot) * 1.05);
   const n = buckets.length, bw = pw / n, gap = Math.max(2, Math.min(10, bw * 0.28));
   const y = (v) => mt + ph - (v / ax.max) * ph;
   let g = '';
   for (let v = 0; v <= ax.max + 1e-9; v += ax.step) g += `<line class="gridl" x1="${ml}" x2="${w - mr}" y1="${y(v)}" y2="${y(v)}"/><text x="${ml - 6}" y="${y(v) + 4}" text-anchor="end">${fmtKWhShort(v)}</text>`;
-  const every = n > 24 ? 5 : n > 12 ? 3 : 1;
+  const every = Math.max(1, Math.ceil(n / Math.max(1, pw / 42)));
   let bars = '';
   buckets.forEach((b, i) => {
-    const bx = ml + i * bw + gap / 2, bwi = Math.max(1, bw - gap);
-    const sw = stacks.length > 1 ? Math.max(1, (bwi - 2) / 2) : bwi;
+    let bx = ml + i * bw + gap / 2, bwi = Math.max(1, bw - gap);
+    if (prev) {
+      // comparaison : période précédente en barre grisée à gauche, comme le tableau Énergie
+      const gw = Math.max(1, bwi * 0.4), v = ptot[i] || 0;
+      if (v > 0.0005) bars += `<path d="${topRound(bx, y(v), gw, y(0) - y(v), Math.min(3, gw / 2))}" fill="var(--text-2)" fill-opacity=".28"/>`;
+      bx += gw + 1; bwi = Math.max(1, bwi - gw - 1);
+    }
+    const sw = bwi;
     stacks.forEach((st, si) => {
       const sx = bx + si * (sw + 2);
       let acc = 0;
@@ -2084,7 +2471,7 @@ function histSVG({ w, buckets, mode, hasBattery }) {
         acc += v;
       });
     });
-    if (i % every === 0 || n <= 12) bars += `<text x="${bx + bwi / 2}" y="${H - 6}" text-anchor="middle">${esc(b.label)}</text>`;
+    if (i % every === 0) bars += `<text x="${ml + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(b.label)}</text>`;
     bars += `<rect class="bar-hit" data-i="${i}" x="${ml + i * bw}" y="${mt}" width="${bw}" height="${ph}"/>`;
   });
   return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-label="Historique d'énergie"><g class="axis">${g}${bars}<text x="${ml - 6}" y="6" text-anchor="end">kWh</text></g></svg>`;
@@ -2099,7 +2486,7 @@ class SolarPanel extends HTMLElement {
     this.model = new Model();
     this.store = new ConfigStore();
     this.cfg = normalizeConfig({});
-    this.ui = { ctlTab: null, histPeriod: null, histOffset: 0, histMode: 'both', series: null, demoMinute: 13 * 60, dayDate: null, view: { a: 0, b: 1440 }, dayTable: false };
+    this.ui = { ctlTab: null, histMode: 'both', series: null, demoMinute: 13 * 60, view: { a: 0, b: 1440 }, dayTable: false };
     this._sig = {};
     this._pending = new Map();
     this._narrow = false;
@@ -2183,7 +2570,7 @@ class SolarPanel extends HTMLElement {
       this._demoHass.compute();
     }
     this.ui.series = { ...this.cfg.display.series };
-    this.ui.histPeriod = this.ui.histPeriod || this.cfg.display.history_period;
+    if (!this.period) this._initPeriod();
     this.model.configure(this._demo ? this._demoConfig(this.cfg) : this.cfg);
     this.model.setHass(this._hass());
     this.model.nowFn = this._demo ? () => { const d = startOfDay(new Date()); d.setMinutes(this.ui.demoMinute); return d; } : null;
@@ -2258,9 +2645,9 @@ class SolarPanel extends HTMLElement {
   _buildShell() {
     const c = this.cfg;
     const cards = c.display.order.filter((k) => c.display.cards[k]?.show).map((k) =>
-      `<section class="card" data-card="${k}" data-size="${c.display.cards[k].size}" id="card-${k}"><div class="cb" id="cb-${k}"></div></section>`).join('');
+      `<section class="card" data-card="${k}" data-size="${c.display.cards[k].size}" id="card-${k}"${LIVE_CARDS.includes(k) ? ' data-live' : ''}>${LIVE_CARDS.includes(k) ? '<span class="livebadge" title="Cette carte montre toujours l’instant présent">● Direct</span>' : ''}<div class="cb" id="cb-${k}"></div></section>`).join('');
     this.shadowRoot.innerHTML = `<style>${CSS}</style>
-      <div class="root ${this._narrow ? 'narrow' : ''}" data-theme="dark">
+      <div class="root ${this._narrow ? 'narrow' : ''} ${this.period && !pIncludesNow(this.period, this.model.now()) ? 'past' : ''}" data-theme="dark">
         <header>
           <button class="menu" data-act="menu" aria-label="Menu">☰</button>
           <div>
@@ -2280,6 +2667,7 @@ class SolarPanel extends HTMLElement {
         <main>${!this._demo && !Object.keys(c.entities || {}).length ? `<section class="card" data-size="xl" id="onboard">
           <h2>Bienvenue</h2><div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px;font-size:13.5px;line-height:1.5;color:var(--text-2)">Aucune entité n'est encore associée. Si ton Deye remonte via <b>ha-solarman</b>, la détection automatique remplit tous les capteurs et commandes en un clic. Tu peux aussi activer le <b>mode démo</b> dans l'onglet Général pour explorer le panneau.</div>
           <button class="btn primary" data-act="settings" data-tab="sensors">Configurer les capteurs</button></div></section>` : ''}${cards}</main>
+        <nav class="pbar" id="pbar" aria-label="Période affichée"></nav>
         <footer><a href="https://github.com/FRHOME/ha-solar-panel" target="_blank" rel="noopener" style="color:inherit">solar-panel</a> v${VERSION}${this._demo ? ' · mode démo (données simulées)' : ''} · ${esc(c.install.inverter_model)}</footer>
       </div>`;
     this._root = this.shadowRoot.querySelector('.root');
@@ -2288,6 +2676,7 @@ class SolarPanel extends HTMLElement {
     this._sig = {};
     if (!this._bound) { this._bindEvents(); this._bound = true; }
     this._showUpdate();
+    this._renderBar();
   }
 
   /* ------------------------------ Rendu ------------------------------ */
@@ -2428,154 +2817,213 @@ class SolarPanel extends HTMLElement {
   }
 
   /* ------------------------------ KPI -------------------------------- */
+  /* Totaux de la période : compteurs du jour en direct pour aujourd'hui, statistiques sinon. */
+  _periodTotals(s) {
+    const P = this.period, now = this.model.now();
+    if (pIsToday(P, now)) {
+      const t = s.today;
+      return { live: true, pv: t.pv, load: t.load, imp: t.import, exp: t.export, bc: t.bc, bd: t.bd, selfCons: s.selfCons, selfSuff: s.selfSuff, avoided: s.avoided, revenue: s.revenue, cost: s.cost, yield: s.specYield };
+    }
+    const k = this._periodKey(P), c = this._totCache;
+    if (c?.k === k && (c.d || c.loading)) return c.d || null;
+    this._totCache = { k, loading: true };
+    this.model.stats(P).then((d) => {
+      if (this._totCache?.k !== k) return;
+      const T = d.error ? null : d.totals;
+      this._totCache = { k, d: T ? { live: false, pv: T.pv, load: T.load, imp: T.imp, exp: T.exp, bc: T.bc, bd: T.bd, selfCons: T.selfCons, selfSuff: T.selfSuff, avoided: T.avoided, revenue: T.revenue, cost: T.cost, yield: T.yield, has: T.has, hasBattery: d.hasBattery, err: null } : { err: d.error } };
+      for (const x of ['kpis', 'bal', 'roof']) this._sig[x] = null;
+      this._render();
+    });
+    return null;
+  }
   renderKpis(s) {
-    const t = s.today, pr = s.prices, fc = s.fc;
-    const sig = JSON.stringify([t, s.selfCons, s.selfSuff, fc.today, fc.remaining, pr]).slice(0, 2000);
+    const P = this.period, now = this.model.now(), today = pIsToday(P, now);
+    const t = this._periodTotals(s), pr = s.prices;
+    const fcR = this.model.fcRange(P), fcK = today ? s.fc.today : pDays(P) <= 8 ? fcR.kwh : null; // la prévision ne couvre que quelques jours
+    const title = today ? "Aujourd'hui" : cap1(periodShort(P, now));
+    const sig = JSON.stringify([this._periodKey(), t, fcK, today && s.fc.remaining, pr]).slice(0, 2400);
     if (sig === this._sig.kpis) return;
     this._sig.kpis = sig;
+    const el = this.$('#cb-kpis');
+    if (!t) { el.innerHTML = `<h2>${esc(title)}</h2><div class="empty">Chargement des statistiques…</div>`; return; }
+    if (t.err) { el.innerHTML = `<h2>${esc(title)}</h2><div class="hint">${esc(t.err)}</div>`; return; }
     const tile = (k, color, v, unit, sub, meter) => `<div class="kpi"><div class="k">${color ? `<i style="background:${color}"></i>` : ''}${k}</div>
       <div class="v">${v}${unit ? `<small>${unit}</small>` : ''}</div>${sub ? `<div class="s">${sub}</div>` : ''}
       ${meter != null ? `<div class="meter"><div style="width:${clamp(meter, 0, 100)}%;background:${color || 'var(--text-2)'}"></div></div>` : ''}</div>`;
-    const fcPct = ok(fc.today) && fc.today > 0 ? (t.pv / fc.today) * 100 : null;
-    const gain = s.avoided + s.revenue;
-    this.$('#cb-kpis').innerHTML = `<h2>Aujourd'hui</h2><div class="kpis">${[
-      tile('Production', 'var(--solar)', fmtKWhShort(t.pv), 'kWh', ok(fc.today) ? `Prévu ${fmtKWh(fc.today)}${ok(fc.remaining) ? ` · reste ${fmtKWh(fc.remaining)}` : ''}` : 'Pas de prévision', fcPct),
-      tile('Consommation', 'var(--home)', fmtKWhShort(t.load), 'kWh', `Réseau ${fmtKWh(t.import)}${s.hasBattery ? ` · batterie ${fmtKWh(t.bd)}` : ''}`, null),
-      tile('Autoconsommation', 'var(--solar)', ok(s.selfCons) ? nf0.format(s.selfCons) : '—', '%', 'Production utilisée sur place', s.selfCons),
-      tile('Autoproduction', 'var(--battery)', ok(s.selfSuff) ? nf0.format(s.selfSuff) : '—', '%', 'Besoins couverts sans le réseau', s.selfSuff),
-      tile('Réseau', 'var(--gridc)', fmtKWhShort(t.import), 'kWh', `Soutiré · injecté ${fmtKWh(t.export)}`, null),
-      tile('Gain du jour', null, fmtMoney(gain, pr.cur), '', `Évité ${fmtMoney(s.avoided, pr.cur)} · vendu ${fmtMoney(s.revenue, pr.cur)}<br><span class="muted">Tarifs : ${nf3.format(pr.imp)} / ${nf3.format(pr.exp)} ${pr.cur === 'EUR' ? '€' : pr.cur}/kWh (${pr.src})</span>`, null),
+    const future = startOfDay(P.start) > now;
+    const fcPct = ok(fcK) && fcK > 0 && !future ? (t.pv / fcK) * 100 : null;
+    const gain = (t.avoided || 0) + (t.revenue || 0);
+    const hasB = today ? s.hasBattery : t.hasBattery;
+    el.innerHTML = `<h2>${esc(title)}</h2><div class="kpis">${[
+      tile('Production', 'var(--solar)', future ? '—' : fmtKWhShort(t.pv), future ? '' : 'kWh', ok(fcK) ? `Prévu ${fmtKWh(fcK)}${today && ok(s.fc.remaining) ? ` · reste ${fmtKWh(s.fc.remaining)}` : ''}` : 'Pas de prévision', fcPct),
+      tile('Consommation', 'var(--home)', future ? '—' : fmtKWhShort(t.load), future ? '' : 'kWh', future ? '' : `Réseau ${fmtKWh(t.imp)}${hasB ? ` · batterie ${fmtKWh(t.bd)}` : ''}`, null),
+      tile('Autoconsommation', 'var(--solar)', ok(t.selfCons) ? nf0.format(t.selfCons) : '—', '%', 'Production utilisée sur place', t.selfCons),
+      tile('Autoproduction', 'var(--battery)', ok(t.selfSuff) ? nf0.format(t.selfSuff) : '—', '%', 'Besoins couverts sans le réseau', t.selfSuff),
+      tile('Réseau', 'var(--gridc)', future ? '—' : fmtKWhShort(t.imp), future ? '' : 'kWh', future ? '' : `Soutiré · injecté ${fmtKWh(t.exp)}`, null),
+      tile(today ? 'Gain du jour' : 'Gain', null, future ? '—' : fmtMoney(gain, pr.cur), '', `Évité ${fmtMoney(t.avoided, pr.cur)} · vendu ${fmtMoney(t.revenue, pr.cur)}<br><span class="muted">Tarifs : ${nf3.format(pr.imp)} / ${nf3.format(pr.exp)} ${pr.cur === 'EUR' ? '€' : pr.cur}/kWh (${pr.src})</span>`, null),
     ].join('')}</div>`;
   }
 
-  /* ---------------------------- Courbe du jour ---------------------------- */
-  /* Jour affiché : null = aujourd'hui en direct. Plage visible : this.ui.view = { a, b } en minutes. */
+  /* ------------------------------- Courbe -------------------------------- */
+  /* Suit la période du bandeau : un jour (5 min, zoomable) ou plusieurs jours (statistiques 5 min,
+     horaires ou journalières, comme le graphique de puissance de HA). Plage visible : this.ui.view
+     = { a, b } en minutes depuis le début de la période. */
+  _dayTotal() { return this._day?.total || pDays(this.period) * 1440; }
+  _nowMin(P = this.period) {
+    const now = this.model.now();
+    if (!pIncludesNow(P, now)) return null;
+    return Math.round((startOfDay(now) - startOfDay(P.start)) / P_DAY) * 1440 + minuteOfDay(now);
+  }
+  _seriesFor(P) {
+    // Renvoie la série si elle est prête, sinon lance son chargement et renvoie null.
+    const k = this._periodKey(P), single = simpleRange(P) === 'day', now = this.model.now();
+    if (single && pIsToday(P, now)) {
+      const S = this.model.series;
+      return S ? { ...S, step: STEP, t0: startOfDay(P.start), total: 1440 } : null;
+    }
+    if (single && startOfDay(P.start) > now) return { pv: [], load: [], grid: [], batt: [], soc: [], strings: [], len: 0, step: STEP, t0: startOfDay(P.start), total: 1440, res: 'fc' };
+    const c = (this._seriesCache = this._seriesCache || new Map()).get(k);
+    if (c) return c.S || (c.err ? { err: c.err } : null);
+    this._seriesCache.set(k, {});
+    (single ? this.model.loadDay(P.start).then((S) => ({ ...S, step: STEP, t0: startOfDay(P.start), total: 1440 })) : this.model.powerRange(P))
+      .then((S) => this._seriesCache.set(k, { S }))
+      .catch((e) => this._seriesCache.set(k, { err: String(e?.message || e) }))
+      .finally(() => { if (this._seriesCache.size > 12) this._seriesCache.delete(this._seriesCache.keys().next().value); this._sig.day = null; this._sig.roof = null; this._render(); });
+    return null;
+  }
+
   renderDay(s) {
     const el = this.$('#cb-day');
-    const live = !this.ui.dayDate;
-    const date = live ? startOfDay(this.model.now()) : this.ui.dayDate;
-    const k = dayKey(date);
-    const today0 = startOfDay(this.model.now());
-    const future = !live && date > today0;
-    const D = live || future ? null : (this._dayData?.key === k ? this._dayData : null);
-    const S0 = live ? this.model.series : future ? { pv: [], load: [], grid: [], batt: [], soc: [], strings: [], len: 0, res: 'fc' } : D?.S;
-    if (!live && !future && !D) this._loadDay(date);
-    const minute = live ? (this._demo ? this.ui.demoMinute : minuteOfDay(new Date())) : null;
+    const P = this.period, now = this.model.now();
+    const single = simpleRange(P) === 'day';
+    const S0 = this._seriesFor(P);
+    const future = startOfDay(P.start) > now;
+    const prevP = this.compare ? compareRange(P) : null;
+    const prevS = prevP ? this._seriesFor({ start: startOfDay(prevP.start), end: pEndOfDay(prevP.end) }) : null;
+    const minute = this._nowMin(P);
     const w = Math.max(320, (el.clientWidth || 700));
     const tg = future ? { ...this.ui.series, forecast: true } : this.ui.series;
-    const fc = this.model.fcCurve(date);
-    const fcLast = this.model.fcLastDay();
-    const maxDay = fcLast && fcLast > today0 ? fcLast : today0;
-    const sig = `${k}|${live}|${isoDate(maxDay)}|${w}|${S0 ? S0.len : -1}|${D?.err || ''}|${live ? Math.floor(minute / 5) : ''}|${JSON.stringify(tg)}|${fc.length}|${s.hasBattery}|${this._root.dataset.theme}`;
+    const fcR = this.model.fcRange(P);
+    const fc = fcR.curve;
+    const sig = `${this._periodKey()}|${w}|${S0 ? `${S0.len}|${S0.res}|${S0.err || ''}` : -1}|${prevS ? prevS.len : -1}|${ok(minute) ? Math.floor(minute / 5) : ''}|${JSON.stringify(tg)}|${fc.length}|${s.hasBattery}|${this._root.dataset.theme}`;
     if (sig === this._sig.day) return;
     if (this._dayDrag || this._navDrag || this._pinch) return; // pas de reconstruction pendant un geste
     this._sig.day = sig;
-    const todayIso = isoDate(maxDay);
-    const label = live ? "Aujourd'hui" : dayKey(date) === dayKey(addDays(today0, 1)) ? 'Demain (prévision)' : (future ? 'Prévision · ' : '') + cap1(fmtDate(date, { weekday: 'long', day: 'numeric', month: 'long', ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }));
     const T = [['pv', 'Production', 'var(--solar)'], ['forecast', 'Prévision', 'dash'], ['load', 'Consommation', 'var(--home)'], ['import', 'Soutirage', 'var(--gridc)'], ['export', 'Injection', 'var(--gridc)']];
-    const head = `<div class="card-head"><h2>Courbe du jour</h2>
-        <div class="daynav">
-          <button class="btn icon" data-act="day-nav" data-d="-1" aria-label="Jour précédent" title="Jour précédent">‹</button>
-          <span class="datepick"><button class="btn" data-act="day-pick" title="Choisir une date">${icon('clock', 15)}<span>${esc(label)}</span></button><input type="date" id="dayDate" data-act="day-date" value="${isoDate(date)}" max="${todayIso}" aria-label="Choisir une date" tabindex="-1"></span>
-          <button class="btn icon" data-act="day-nav" data-d="1" ${addDays(date, 1) > maxDay ? 'disabled' : ''} aria-label="Jour suivant" title="${addDays(date, 1) > maxDay ? 'Pas de prévision au-delà' : 'Jour suivant'}">›</button>
-          <button class="btn live ${live ? 'on' : ''}" data-act="day-live" title="${live ? 'Affichage en direct' : 'Revenir à aujourd’hui en direct'}"><span class="dot"></span>${live ? 'En direct' : 'Direct'}</button>
-        </div></div>
-      <div class="card-head"><div class="toggles">${T.map(([key, l, c]) => `<button class="tg ${tg[key] ? 'on' : ''}" data-act="tg" data-k="${key}" aria-pressed="${!!tg[key]}"><i class="${c === 'dash' ? 'dash' : ''}" style="background:${c === 'dash' ? '' : c}${key === 'export' ? ';background:repeating-linear-gradient(90deg,var(--gridc) 0 2px,transparent 2px 4px)' : ''}"></i>${l}</button>`).join('')}</div>
-        <div class="zoombar"><button class="btn icon" data-act="day-zoom" data-z="out" aria-label="Dézoomer" title="Dézoomer">−</button><button class="btn icon" data-act="day-zoom" data-z="in" aria-label="Zoomer" title="Zoomer">+</button><button class="btn icon" data-act="day-zoom" data-z="reset" aria-label="Toute la journée" title="Toute la journée (double-clic)">⤢</button></div></div>`;
-    if (!S0) {
+    const head = `<div class="card-head"><h2>Courbe de puissance</h2>
+        <div class="zoombar"><button class="btn icon" data-act="day-zoom" data-z="out" aria-label="Dézoomer" title="Dézoomer">−</button><button class="btn icon" data-act="day-zoom" data-z="in" aria-label="Zoomer" title="Zoomer">+</button><button class="btn icon" data-act="day-zoom" data-z="reset" aria-label="Toute la période" title="Toute la période (double-clic)">⤢</button></div></div>
+      <div class="toggles" style="margin-bottom:6px">${T.map(([key, l, c]) => `<button class="tg ${tg[key] ? 'on' : ''}" data-act="tg" data-k="${key}" aria-pressed="${!!tg[key]}"><i class="${c === 'dash' ? 'dash' : ''}" style="background:${c === 'dash' ? '' : c}${key === 'export' ? ';background:repeating-linear-gradient(90deg,var(--gridc) 0 2px,transparent 2px 4px)' : ''}"></i>${l}</button>`).join('')}${this.compare ? '<span class="tg on" style="cursor:default"><i class="dot3"></i>Période précédente</span>' : ''}</div>`;
+    if (!S0 || S0.err) {
       this._day = null;
-      el.innerHTML = head + `<div class="empty">${D?.err ? `Historique indisponible : ${esc(D.err)}` : 'Chargement de l’historique…'}</div>`;
+      el.innerHTML = head + `<div class="empty">${S0?.err ? `Historique indisponible : ${esc(S0.err)}` : 'Chargement de l’historique…'}</div>`;
       return;
     }
+    const total = S0.total || pDays(P) * 1440;
+    if (this.ui.view.b > total || this.ui.view.b - this.ui.view.a <= 0) this.ui.view = { a: 0, b: total };
     const hasData = S0.pv.some(ok) || S0.load.some(ok);
-    const sun = this._demo && live ? this._demoHass.sim(new Date(), true).sun : null;
+    const sun = this._demo && single && pIsToday(P, now) ? this._demoHass.sim(new Date(), true).sun : null;
     const soc = s.hasBattery && S0.soc.some(ok);
-    this._day = { S: S0, fc, minute, sun, w, soc, live, future, tg };
-    const rows = [];
-    const tot = { pv: 0, fc: 0, ld: 0, im: 0, ex: 0 };
-    for (let h = 0; h < 24; h++) {
-      const i0 = (h * 60) / STEP, i1 = i0 + 60 / STEP;
-      const kwh = (arr, f = (v) => v) => { const x = (arr || []).slice(i0, i1).filter(ok); return x.length ? (x.reduce((p, q) => p + f(q), 0) * STEP) / 60 / 1000 : null; };
-      const fcp = fc.filter((p) => p.m >= h * 60 && p.m < h * 60 + 60);
-      const fck = fcp.length ? fcp.reduce((p, q) => p + q.w, 0) / fcp.length / 1000 : null;
-      const pv = kwh(S0.pv), ld = kwh(S0.load), im = kwh(S0.grid, (v) => Math.max(0, v)), ex = kwh(S0.grid, (v) => Math.max(0, -v));
-      if (![pv, ld, fck].some(ok)) continue;
-      tot.pv += pv || 0; tot.fc += fck || 0; tot.ld += ld || 0; tot.im += im || 0; tot.ex += ex || 0;
-      const c = (v) => (ok(v) ? nf2.format(v) : '—');
-      rows.push(`<tr><td>${h}h–${h + 1}h</td><td>${c(pv)}</td><td>${c(fck)}</td><td>${c(ld)}</td><td>${c(im)}</td><td>${c(ex)}</td></tr>`);
+    const prev = prevS && !prevS.err && (prevS.step || STEP) === (S0.step || STEP) ? prevS.pv : null;
+    this._day = { S: S0, fc, minute, sun, w, soc, future, tg, total, single, prev };
+    // Tableau : par heure (un jour), par jour (jusqu'à 35 jours) ou par mois
+    const st = S0.step || STEP, grain = single ? 'hour' : pDays(P) <= 35 ? 'day' : 'month';
+    const groups = new Map();
+    const gKey = (m) => {
+      const d = addDays(S0.t0, Math.floor(m / 1440));
+      return grain === 'hour' ? Math.floor(m / 60) : grain === 'day' ? Math.floor(m / 1440) : d.getFullYear() * 12 + d.getMonth();
+    };
+    const gLabel = (m) => {
+      const d = addDays(S0.t0, Math.floor(m / 1440));
+      if (grain === 'hour') { const h = Math.floor(m / 60); return `${h}h–${h + 1}h`; }
+      if (grain === 'day') return cap1(fmtDate(d, { weekday: 'short', day: 'numeric', month: 'short' }));
+      return cap1(fmtDate(d, { month: 'long', year: 'numeric' }));
+    };
+    const len = Math.round(total / st);
+    for (let i = 0; i < len; i++) {
+      const m = i * st, k = gKey(m);
+      let g = groups.get(k);
+      if (!g) groups.set(k, (g = { l: gLabel(m), pv: null, ld: null, im: null, ex: null, fc: null }));
+      const add = (f, v) => { if (ok(v)) g[f] = (g[f] || 0) + (v * st) / 60 / 1000; };
+      add('pv', S0.pv[i]); add('ld', S0.load[i]);
+      if (ok(S0.grid[i])) { add('im', Math.max(0, S0.grid[i])); add('ex', Math.max(0, -S0.grid[i])); }
+    }
+    for (const p of fc) { const g = groups.get(gKey(p.m)); if (g) g.fc = (g.fc || 0) + p.wh / 1000; }
+    const rows = [], tot = { pv: 0, fc: 0, ld: 0, im: 0, ex: 0 };
+    const c = (v) => (ok(v) ? nf2.format(v) : '—');
+    for (const g of groups.values()) {
+      if (![g.pv, g.ld, g.fc].some(ok)) continue;
+      tot.pv += g.pv || 0; tot.fc += g.fc || 0; tot.ld += g.ld || 0; tot.im += g.im || 0; tot.ex += g.ex || 0;
+      rows.push(`<tr><td>${g.l}</td><td>${c(g.pv)}</td><td>${c(g.fc)}</td><td>${c(g.ld)}</td><td>${c(g.im)}</td><td>${c(g.ex)}</td></tr>`);
     }
     if (rows.length) rows.push(`<tr class="total"><td>Total</td>${[tot.pv, fc.length ? tot.fc : null, tot.ld, tot.im, tot.ex].map((v) => `<td>${ok(v) ? nf2.format(v) : '—'}</td>`).join('')}</tr>`);
+    const tTitle = grain === 'hour' ? 'Tableau heure par heure (kWh)' : grain === 'day' ? 'Tableau jour par jour (kWh)' : 'Tableau mois par mois (kWh)';
     el.innerHTML = head + `
-      <div class="chart" id="dayWrap" tabindex="0" aria-label="Courbe de puissance. Flèches : se déplacer, + et − : zoomer, 0 : toute la journée.">
+      <div class="chart" id="dayWrap" tabindex="0" aria-label="Courbe de puissance. Flèches : se déplacer, + et − : zoomer, 0 : toute la période.">
         <div id="dayChart"></div>
         ${soc ? `<div class="subchart-title">Batterie (%) · réserve ${this.cfg.battery.reserve_soc} %</div><div id="socChart"></div>` : ''}
-        ${hasData || (future && fc.length) ? '' : `<div class="dayempty">${future ? 'Pas de prévision pour ce jour' : 'Aucune donnée enregistrée pour cette journée'}</div>`}
+        ${hasData || (future && fc.length) ? '' : `<div class="dayempty">${future ? 'Pas de prévision pour cette période' : 'Aucune donnée enregistrée pour cette période'}</div>`}
         <div class="tip" id="dayTip"></div><div class="dayhint" id="dayHint"></div>
       </div>
       <div id="dayNav" title="Vue d’ensemble : glisser la fenêtre pour se déplacer, ses bords pour zoomer"></div>
       <div class="dayinfo" id="dayInfo"></div>
-      <details class="data" id="dayTable" ${this.ui.dayTable ? 'open' : ''}><summary>Tableau heure par heure (kWh)</summary><div class="tscroll"><table><thead><tr><th>Heure</th><th>Production</th><th>Prévision</th><th>Conso</th><th>Soutirage</th><th>Injection</th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="6">Aucune donnée</td></tr>'}</tbody></table></div></details>`;
+      <details class="data" id="dayTable" ${this.ui.dayTable ? 'open' : ''}><summary>${tTitle}</summary><div class="tscroll"><table><thead><tr><th>${grain === 'hour' ? 'Heure' : grain === 'day' ? 'Jour' : 'Mois'}</th><th>Production</th><th>Prévision</th><th>Conso</th><th>Soutirage</th><th>Injection</th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="6">Aucune donnée</td></tr>'}</tbody></table></div></details>`;
     this._drawDay();
+  }
+
+  /* Libellé d'un instant de la période (minutes depuis le début) */
+  _whenLabel(m, withTime = true) {
+    const d = this._day, t0 = d?.S?.t0 || startOfDay(this.period.start);
+    const day = addDays(t0, Math.floor(m / 1440)), hm = fmtHM(((m % 1440) + 1440) % 1440);
+    if (d?.single) return hm;
+    const dl = cap1(fmtDate(day, { weekday: 'short', day: 'numeric', month: 'short' }));
+    if (!withTime || d?.S?.res === 'day') return dl;
+    return `${dl} ${d?.S?.res === 'hour' ? `${Math.floor((m % 1440) / 60)}h` : hm}`;
   }
 
   /* Redessine uniquement le graphique, la vue d'ensemble et le résumé de la plage (appelé à chaque image pendant un geste). */
   _drawDay() {
     const d = this._day; if (!d) return;
-    const { a, b } = this.ui.view;
-    const { svg, geo } = dayChartSVG({ w: d.w, S: d.S, fc: d.fc, minute: d.minute, tg: d.tg, sun: d.sun, a, b, sel: this._daySel });
+    const { a, b } = this.ui.view, T = d.total, st = d.S.step || STEP;
+    const { svg, geo } = dayChartSVG({ w: d.w, S: d.S, fc: d.fc, minute: d.minute, tg: d.tg, sun: d.sun, a, b, sel: this._daySel, prev: d.prev });
     this._dayGeo = geo;
     const c = this.$('#dayChart'); if (!c) return;
     c.innerHTML = svg;
-    if (d.soc) this.$('#socChart').innerHTML = socSVG({ w: d.w, soc: d.S.soc, minute: d.minute, reserve: +this.cfg.battery.reserve_soc, a, b });
+    if (d.soc) this.$('#socChart').innerHTML = socSVG({ w: d.w, soc: d.S.soc, minute: d.minute, reserve: +this.cfg.battery.reserve_soc, a, b, st });
     this.$('#dayNav').innerHTML = navSVG({ w: d.w, S: d.S, a, b, minute: d.minute, fc: d.fc });
-    const full = a <= 0 && b >= 1440;
+    const full = a <= 0 && b >= T;
     const wrap = this.$('#dayWrap');
     wrap.classList.toggle('pan', !full);
     this.$$('[data-act="day-zoom"]').forEach((btn) => { btn.disabled = (btn.dataset.z === 'in' && b - a <= DAY_MIN_SPAN + 0.5) || (btn.dataset.z !== 'in' && full); });
     // Résumé de la plage visible
-    const S = d.S, i0 = Math.max(0, Math.floor(a / STEP)), i1 = Math.min(S.len, Math.ceil(b / STEP));
-    const e = (arr, f = (v) => v) => { let t = 0, n = 0; for (let i = i0; i < i1; i++) if (ok(arr[i])) { t += f(arr[i]); n++; } return n ? (t * STEP) / 60 / 1000 : null; };
-    let pk = null; for (let i = i0; i < i1; i++) if (ok(S.pv[i]) && (!pk || S.pv[i] > pk.w)) pk = { w: S.pv[i], m: i * STEP };
+    const S = d.S, i0 = Math.max(0, Math.floor(a / st)), i1 = Math.min(S.len, Math.ceil(b / st));
+    const e = (arr, f = (v) => v) => { let t = 0, n = 0; for (let i = i0; i < i1; i++) if (ok(arr[i])) { t += f(arr[i]); n++; } return n ? (t * st) / 60 / 1000 : null; };
+    let pk = null; for (let i = i0; i < i1; i++) if (ok(S.pv[i]) && (!pk || S.pv[i] > pk.w)) pk = { w: S.pv[i], m: i * st };
+    if (full && S.peak && S.peak.w > (pk?.w || 0)) pk = { w: S.peak.w, m: Math.round((startOfDay(S.peak.t) - S.t0) / P_DAY) * 1440 + minuteOfDay(S.peak.t) };
     const coarse = matchMedia?.('(pointer: coarse)').matches;
-    const help = coarse ? 'Pincer pour zoomer · glisser la vue d’ensemble pour se déplacer · double-tap : journée entière'
-      : full ? 'Glisser : zoomer sur une plage · Ctrl + molette ou pincer : zoom · double-clic : journée entière'
-        : 'Glisser : se déplacer · Maj + glisser : nouvelle plage · double-clic : journée entière';
+    const help = coarse ? 'Pincer pour zoomer · glisser la vue d’ensemble pour se déplacer · double-tap : toute la période'
+      : full ? 'Glisser : zoomer sur une plage · Ctrl + molette ou pincer : zoom · double-clic : toute la période'
+        : 'Glisser : se déplacer · Maj + glisser : nouvelle plage · double-clic : toute la période';
     const fcIn = d.fc.filter((p) => p.m >= a && p.m < b);
-    const fcK = fcIn.length ? fcIn.reduce((t, p) => t + p.wh, 0) / 1000 : null;
+    const fcK = fcIn.length && (d.future || d.total <= 8 * 1440) ? fcIn.reduce((t, p) => t + p.wh, 0) / 1000 : null;
     const fcPk = fcIn.reduce((m, p) => (!m || p.w > m.w ? p : m), null);
-    const rng = `<b>${full ? 'Journée' : `${fmtHM(a)} – ${fmtHM(Math.min(b, 1439.9))}`}</b>`;
+    const rng = `<b>${full ? cap1(periodShort(this.period, this.model.now())) : `${this._whenLabel(a)} – ${this._whenLabel(Math.min(b, T - 0.1))}`}</b>`;
+    const res = S.res === 'hour' ? ' · <span title="Moyennes horaires des statistiques (détail 5 min purgé ou période longue)">moyennes horaires</span>' : S.res === 'day' ? ' · moyennes journalières' : '';
     if (d.future) {
-      this.$('#dayInfo').innerHTML = `<span>${rng} · production prévue <b>${fmtKWh(fcK)}</b>${fcPk ? ` · pic prévu ${fmtW(fcPk.w)} vers ${fmtHM(fcPk.m - 30)}` : ''}</span><span class="muted">${help}</span>`;
+      this.$('#dayInfo').innerHTML = `<span>${rng} · production prévue <b>${fmtKWh(fcK)}</b>${fcPk ? ` · pic prévu ${fmtW(fcPk.w)} vers ${this._whenLabel(fcPk.m - 30)}` : ''}</span><span class="muted">${help}</span>`;
       return;
     }
-    this.$('#dayInfo').innerHTML = `<span>${rng} · production <b>${fmtKWh(e(S.pv))}</b> · conso <b>${fmtKWh(e(S.load))}</b> · soutirage ${fmtKWh(e(S.grid, (v) => Math.max(0, v)))} · injection ${fmtKWh(e(S.grid, (v) => Math.max(0, -v)))}${pk && pk.w > 0 ? ` · pic ${fmtW(pk.w)} à ${fmtHM(pk.m)}` : ''}${ok(fcK) ? ` · prévu ${fmtKWh(fcK)}` : ''}${S.res === 'hour' ? ' · <span title="Le détail 5 min a été purgé par le recorder : moyennes horaires des statistiques longue durée">résolution horaire</span>' : ''}</span><span class="muted">${help}</span>`;
-  }
-
-  async _loadDay(date) {
-    const k = dayKey(date);
-    if (this._dayLoading === k) return;
-    this._dayLoading = k;
-    try { const S = await this.model.loadDay(date); this._dayData = { key: k, S }; }
-    catch (e) { this._dayData = { key: k, S: null, err: String(e?.message || e) }; }
-    finally { this._dayLoading = null; this._sig.day = null; this._render(); }
-  }
-  _setDay(date) {
-    const today = startOfDay(this.model.now()), last = this.model.fcLastDay();
-    let d = date ? startOfDay(date) : null;
-    if (d && d > today && (!last || d > last)) d = last && last > today ? last : today;
-    this.ui.dayDate = !d || dayKey(d) === dayKey(today) ? null : d;
-    this._hoverDay(null);
-    this._sig.day = null; this._render();
+    this.$('#dayInfo').innerHTML = `<span>${rng} · production <b>${fmtKWh(e(S.pv))}</b> · conso <b>${fmtKWh(e(S.load))}</b> · soutirage ${fmtKWh(e(S.grid, (v) => Math.max(0, v)))} · injection ${fmtKWh(e(S.grid, (v) => Math.max(0, -v)))}${pk && pk.w > 0 ? ` · pic ${fmtW(pk.w)}${S.res === 'day' ? ` le ${this._whenLabel(pk.m, false)}` : ` ${d.single ? 'à' : 'le'} ${this._whenLabel(pk.m)}`}` : ''}${ok(fcK) ? ` · prévu ${fmtKWh(fcK)}` : ''}${res}</span><span class="muted">${help}</span>`;
   }
 
   /* -------- Navigation dans la courbe : zoom, déplacement, sélection -------- */
   _setView(a, b) {
-    let span = clamp(b - a, DAY_MIN_SPAN, 1440);
+    const T = this._dayTotal();
+    let span = clamp(b - a, DAY_MIN_SPAN, T);
     const c = (a + b) / 2;
     a = c - span / 2; b = c + span / 2;
     if (a < 0) { b -= a; a = 0; }
-    if (b > 1440) { a -= b - 1440; b = 1440; }
-    this.ui.view = { a: Math.max(0, a), b: Math.min(1440, b) };
+    if (b > T) { a -= b - T; b = T; }
+    this.ui.view = { a: Math.max(0, a), b: Math.min(T, b) };
     this._queueDraw();
   }
   _queueDraw() {
@@ -2594,7 +3042,7 @@ class SolarPanel extends HTMLElement {
   }
   _zoomAt(m, f, anim = false) {
     const { a, b } = this.ui.view;
-    const span = clamp((b - a) * f, DAY_MIN_SPAN, 1440), r = (m - a) / (b - a);
+    const span = clamp((b - a) * f, DAY_MIN_SPAN, this._dayTotal()), r = (m - a) / (b - a);
     const na = m - r * span;
     if (anim) this._animView(na, na + span); else this._setView(na, na + span);
   }
@@ -2608,7 +3056,8 @@ class SolarPanel extends HTMLElement {
   _navMinAt(clientX) {
     const svg = this.$('#dayNav svg'); if (!svg || !this._day) return 0;
     const r = svg.getBoundingClientRect(), w = this._day.w, ml = DAY_GEO.ml, pw = w - ml - DAY_GEO.mr;
-    return clamp(((((clientX - r.left) * w) / r.width) - ml) / pw * 1440, 0, 1440);
+    const T = this._dayTotal();
+    return clamp(((((clientX - r.left) * w) / r.width) - ml) / pw * T, 0, T);
   }
   _hint(txt) {
     const h = this.$('#dayHint'); if (!h) return;
@@ -2621,8 +3070,8 @@ class SolarPanel extends HTMLElement {
     if (nav) {
       const svg = nav.querySelector('svg'); if (!svg) return;
       const r = svg.getBoundingClientRect(), sc = r.width / this._day.w, ml = DAY_GEO.ml, pw = this._day.w - ml - DAY_GEO.mr;
-      const { a, b } = this.ui.view, xa = r.left + (ml + (a / 1440) * pw) * sc, xb = r.left + (ml + (b / 1440) * pw) * sc;
-      const tol = e.pointerType === 'touch' ? 18 : 9, x = e.clientX, full = a <= 0 && b >= 1440;
+      const T = this._dayTotal(), { a, b } = this.ui.view, xa = r.left + (ml + (a / T) * pw) * sc, xb = r.left + (ml + (b / T) * pw) * sc;
+      const tol = e.pointerType === 'touch' ? 18 : 9, x = e.clientX, full = a <= 0 && b >= T;
       let mode = Math.abs(x - xa) <= tol && !(full && x < xa + 2 && Math.abs(x - xb) < Math.abs(x - xa)) ? 'l' : Math.abs(x - xb) <= tol ? 'r' : x > xa && x < xb && !full ? 'move' : full ? 'brush' : 'move';
       const m = this._navMinAt(x);
       if (mode === 'move' && !(x > xa && x < xb)) { const span = b - a; this._setView(m - span / 2, m + span / 2); }
@@ -2642,7 +3091,7 @@ class SolarPanel extends HTMLElement {
         this._hoverDay(null);
       } else {
         const now = Date.now();
-        if (this._tap && now - this._tap.t < 320 && Math.abs(this._tap.x - e.clientX) < 30) { this._animView(0, 1440); this._tap = null; } else this._tap = { t: now, x: e.clientX };
+        if (this._tap && now - this._tap.t < 320 && Math.abs(this._tap.x - e.clientX) < 30) { this._animView(0, this._dayTotal()); this._tap = null; } else this._tap = { t: now, x: e.clientX };
         this._hoverDay(e);
       }
       return;
@@ -2650,14 +3099,15 @@ class SolarPanel extends HTMLElement {
     if (e.button !== 0) return;
     try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* pointeur synthétique */ }
     const { a, b } = this.ui.view;
-    this._dayDrag = (b - a < 1440 && !e.shiftKey) ? { kind: 'pan', x0: e.clientX, a0: a, b0: b, ppm: this._pxPerMin() } : { kind: 'brush', m0: clamp(this._minAt(e.clientX), 0, 1440) };
+    const T = this._dayTotal();
+    this._dayDrag = (b - a < T && !e.shiftKey) ? { kind: 'pan', x0: e.clientX, a0: a, b0: b, ppm: this._pxPerMin() } : { kind: 'brush', m0: clamp(this._minAt(e.clientX), 0, T) };
     if (this._dayDrag.kind === 'pan') wrap.classList.add('panning');
     e.preventDefault();
   }
   _dayPointerMove(e) {
     if (this._navDrag) {
       const D = this._navDrag, m = this._navMinAt(e.clientX), dm = m - D.m0;
-      if (D.mode === 'move') { const span = D.b0 - D.a0; let na = clamp(D.a0 + dm, 0, 1440 - span); this.ui.view = { a: na, b: na + span }; this._queueDraw(); }
+      if (D.mode === 'move') { const span = D.b0 - D.a0; let na = clamp(D.a0 + dm, 0, this._dayTotal() - span); this.ui.view = { a: na, b: na + span }; this._queueDraw(); }
       else if (D.mode === 'l') this._setView(Math.min(D.a0 + dm, D.b0 - DAY_MIN_SPAN), D.b0);
       else if (D.mode === 'r') this._setView(D.a0, Math.max(D.b0 + dm, D.a0 + DAY_MIN_SPAN));
       else if (Math.abs(dm) > 3) this._setView(Math.min(D.m0, m), Math.max(D.m0, m));
@@ -2670,15 +3120,15 @@ class SolarPanel extends HTMLElement {
       const r = svg.getBoundingClientRect(), toPx = (cx) => ((cx - r.left) * g.w) / r.width;
       const x1 = toPx(p1.x), x2 = toPx(p2.x);
       if (Math.abs(x2 - x1) < 20) return true;
-      const span = clamp(((this._pinch.m2 - this._pinch.m1) * g.pw) / (x2 - x1), DAY_MIN_SPAN, 1440);
+      const span = clamp(((this._pinch.m2 - this._pinch.m1) * g.pw) / (x2 - x1), DAY_MIN_SPAN, this._dayTotal());
       const na = this._pinch.m1 - ((x1 - g.ml) / g.pw) * span;
       this._setView(na, na + span);
       return true;
     }
     const D = this._dayDrag;
     if (!D) return false;
-    if (D.kind === 'pan') { const dm = (e.clientX - D.x0) / D.ppm; const span = D.b0 - D.a0; const na = clamp(D.a0 - dm, 0, 1440 - span); this.ui.view = { a: na, b: na + span }; this._queueDraw(); this._hoverDay(null); }
-    else { this._daySel = [D.m0, clamp(this._minAt(e.clientX), 0, 1440)]; this._queueDraw(); }
+    if (D.kind === 'pan') { const dm = (e.clientX - D.x0) / D.ppm; const span = D.b0 - D.a0; const na = clamp(D.a0 - dm, 0, this._dayTotal() - span); this.ui.view = { a: na, b: na + span }; this._queueDraw(); this._hoverDay(null); }
+    else { this._daySel = [D.m0, clamp(this._minAt(e.clientX), 0, this._dayTotal())]; this._queueDraw(); }
     return true;
   }
   _dayPointerUp(e) {
@@ -2703,9 +3153,9 @@ class SolarPanel extends HTMLElement {
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       this._zoomAt(this._minAt(e.clientX), Math.exp(clamp(dy, -60, 60) * 0.01));
-    } else if (Math.abs(dx) > Math.abs(dy) && b - a < 1440) {
+    } else if (Math.abs(dx) > Math.abs(dy) && b - a < this._dayTotal()) {
       e.preventDefault();
-      const span = b - a, na = clamp(a + dx / this._pxPerMin(), 0, 1440 - span);
+      const span = b - a, na = clamp(a + dx / this._pxPerMin(), 0, this._dayTotal() - span);
       this.ui.view = { a: na, b: na + span }; this._queueDraw();
     } else if (Math.abs(dy) > 2) this._hint(/Mac/i.test(navigator.platform) ? '⌘ + molette ou pincer pour zoomer' : 'Ctrl + molette pour zoomer');
   }
@@ -2716,8 +3166,8 @@ class SolarPanel extends HTMLElement {
     if (k === 'ArrowLeft' || k === 'ArrowRight') { const d = (k === 'ArrowLeft' ? -1 : 1) * span * (e.shiftKey ? 0.5 : 0.15); this._animView(a + d, b + d); }
     else if (k === '+' || k === '=') this._zoomAt(c, 0.5, true);
     else if (k === '-' || k === '_') this._zoomAt(c, 2, true);
-    else if (k === '0' || k === 'Escape' || k === 'Home') this._animView(0, 1440);
-    else if (k === 'PageUp' || k === 'PageDown') { this._setDay(addDays(this.ui.dayDate || startOfDay(this.model.now()), k === 'PageUp' ? -1 : 1)); }
+    else if (k === '0' || k === 'Escape' || k === 'Home') this._animView(0, this._dayTotal());
+    else if (k === 'PageUp' || k === 'PageDown') this.setPeriod(shiftRange(this.period, k === 'PageDown'));
     else return;
     e.preventDefault();
   }
@@ -2728,13 +3178,13 @@ class SolarPanel extends HTMLElement {
     const hide = () => { tip.style.display = 'none'; crosses.forEach((c) => (c.style.display = 'none')); if (dots) dots.innerHTML = ''; };
     const d = this._day, g = this._dayGeo;
     if (!e || !d || !g || this._dayDrag?.kind === 'pan' || this._pinch) return hide();
-    const m = clamp(this._minAt(e.clientX), Math.max(0, g.a), Math.min(1439, g.b - 0.01));
-    const i = Math.floor(m / STEP);
-    const S = d.S;
+    const S = d.S, st = S.step || STEP;
+    const m = clamp(this._minAt(e.clientX), Math.max(0, g.a), Math.min(d.total - 0.01, g.b - 0.01));
+    const i = Math.floor(m / st);
     const past = i < (S.len || 0);
-    const mid = i * STEP + STEP / 2;
+    const mid = i * st + st / 2;
     const fc = d.fc.length ? d.fc.reduce((bb, p) => (Math.abs(p.m - m) < Math.abs(bb.m - m) ? p : bb), d.fc[0]) : null;
-    const fcOk = fc && Math.abs(fc.m - m) <= 60;
+    const fcOk = fc && Math.abs(fc.m - m) <= Math.max(60, st / 2);
     if (!past && !fcOk) return hide();
     const xx = g.ml + ((mid - g.a) / (g.b - g.a)) * g.pw;
     crosses.forEach((c) => { c.setAttribute('x1', xx); c.setAttribute('x2', xx); c.style.display = 'block'; });
@@ -2752,10 +3202,13 @@ class SolarPanel extends HTMLElement {
     if (tg.load && ok(S.load[i])) pts.push([S.load[i], 'var(--home)']);
     if (tg.import && ok(gr) && gr > 0) pts.push([gr, 'var(--gridc)']);
     if (tg.export && ok(gr) && gr < 0) pts.push([-gr, 'var(--gridc)']);
+    const pv0 = d.prev && tg.pv ? d.prev[i] : null;
+    if (ok(pv0)) pts.push([pv0, 'var(--text-2)']);
     if (dots) dots.innerHTML = pts.map(([v, c]) => `<circle cx="${xx}" cy="${yy(v)}" r="4.5" fill="${c}" stroke="var(--surface)" stroke-width="2"/>`).join('');
     const row = (col, l, v) => `<div class="row"><span><i style="background:${col}"></i>${l}</span><span>${v}</span></div>`;
-    let html = `<b>${fmtHM(i * STEP)}${S.res === 'hour' ? ' (moy. horaire)' : ''}</b>`;
+    let html = `<b>${this._whenLabel(i * st)}${S.res === 'hour' ? ' (moy. horaire)' : S.res === 'day' ? ' (moy. du jour)' : ''}</b>`;
     if (past) html += row('var(--solar)', 'Production', fmtW(S.pv[i]));
+    if (d.prev) html += row('var(--text-2)', 'Production (période préc.)', fmtW(pv0));
     if (d.fc.length) html += row('var(--solar)', past ? 'Prévision' : 'Production prévue', fcOk ? `${fmtW(fc.w)}${past ? '' : ' (moy. de l’heure)'}` : '—');
     if (past) {
       html += row('var(--home)', 'Consommation', fmtW(S.load[i]));
@@ -2777,9 +3230,30 @@ class SolarPanel extends HTMLElement {
     const el = this.$('#cb-roof');
     const I = this.cfg.install;
     const w = el.clientWidth || 360;
-    const sig = JSON.stringify([w, s.mppts.map((m) => [Math.round(m.w || 0), Math.round(m.v || 0)]), s.peak?.w, s.today.pv]);
+    const P = this.period, now = this.model.now(), today = pIsToday(P, now), live = pIncludesNow(P, now);
+    // Partie « période » : rendement, pic et énergie de chaque string
+    let yieldP = null, peakP = null, strE = null;
+    if (today) { yieldP = s.specYield; peakP = s.peak ? { w: s.peak.w, l: fmtHM(s.peak.m) } : null; }
+    else {
+      const t = this._periodTotals(s); yieldP = t && !t.err ? t.yield : null;
+      const S = this._seriesFor(P);
+      if (S && !S.err) {
+        const st = S.step || STEP, single = simpleRange(P) === 'day';
+        let pk = null; S.pv.forEach((v, i) => { if (ok(v) && (!pk || v > pk.w)) pk = { w: v, m: i * st }; });
+        if (S.peak && (!pk || S.peak.w > pk.w)) pk = { w: S.peak.w, m: Math.round((startOfDay(S.peak.t) - S.t0) / P_DAY) * 1440 + minuteOfDay(S.peak.t) };
+        if (pk) peakP = { w: pk.w, l: single ? fmtHM(pk.m) : cap1(fmtDate(addDays(S.t0, Math.floor(pk.m / 1440)), { weekday: 'short', day: 'numeric', month: 'short' })) + (S.res === 'day' ? '' : ` ${fmtHM(pk.m % 1440)}`) };
+      }
+    }
+    const kS = this._periodKey(P);
+    if (this._strE?.k === kS) strE = this._strE.d;
+    else if (!this._strE?.loading || this._strE.k !== kS) {
+      this._strE = { k: kS, loading: true };
+      this.model.stringEnergy(P).then((d) => { if (this._strE?.k === kS) { this._strE = { k: kS, d }; this._sig.roof = null; this._render(); } }).catch(() => { this._strE = { k: kS, d: null }; });
+    }
+    const sig = JSON.stringify([w, kS, s.mppts.map((m) => [Math.round(m.w || 0), Math.round(m.v || 0)]), yieldP, peakP, strE]);
     if (sig === this._sig.roof) return;
     this._sig.roof = sig;
+    const lbl = today ? 'auj.' : periodShort(P, now);
     const land = I.orientation !== 'portrait';
     const gap = 5;
     let cw = Math.min(land ? 70 : 46, (w - 30 - gap * (I.cols - 1)) / I.cols);
@@ -2798,16 +3272,18 @@ class SolarPanel extends HTMLElement {
     const strs = s.mppts.filter((m) => m.panels > 0 || (m.w || 0) > 20).sort((a, b) => firstStr(a) - firstStr(b) || a.mppt - b.mppt).map((m) => {
       const pct = ok(m.w) && m.wp ? (m.w / m.wp) * 100 : null;
       const vWarn = ok(m.v) && ok(m.w) && m.w > 50 && (m.v < I.mppt_min_v || m.v > I.mppt_max_v);
+      const eS = strE?.[m.mppt];
       return `<div class="str"><div class="h"><span><i class="sw" style="background:${m.color}"></i>${esc(m.name)} <span class="muted small">MPPT ${m.mppt} · ${m.panels} pan.</span></span><b>${fmtW(m.w)}</b></div>
         <div class="meter"><div style="width:${ok(pct) ? clamp(pct, 0, 100) : 0}%;background:${m.color}"></div></div>
-        <div class="d">${ok(m.v) ? `${nf0.format(m.v)} V` : '— V'} · ${ok(m.a) ? `${nf1.format(m.a)} A` : '— A'} · ${ok(pct) ? `${nf0.format(pct)} % de ${fmtW(m.wp)}` : (m.configured ? '' : 'capteurs non configurés')}${vWarn ? ` · <span style="color:var(--serious)">hors plage MPPT (${I.mppt_min_v}–${I.mppt_max_v} V)</span>` : ''}</div></div>`;
+        <div class="d">${ok(m.v) ? `${nf0.format(m.v)} V` : '— V'} · ${ok(m.a) ? `${nf1.format(m.a)} A` : '— A'} · ${ok(pct) ? `${nf0.format(pct)} % de ${fmtW(m.wp)}` : (m.configured ? '' : 'capteurs non configurés')}${vWarn ? ` · <span style="color:var(--serious)">hors plage MPPT (${I.mppt_min_v}–${I.mppt_max_v} V)</span>` : ''}${ok(eS) ? ` · <b class="strE">${fmtKWh(eS)}</b>${today ? ' auj.' : ''}` : ''}</div></div>`;
     }).join('');
     el.innerHTML = `<div class="card-head"><h2>Champ PV</h2><span class="muted small">${I.panel_count} × ${I.panel_wp} W · ${nf1.format(s.kwc)} kWc · ${I.orientation}${I.azimuth != null ? ` · az. ${I.azimuth}°` : ''}${I.tilt != null ? ` · ${I.tilt}°` : ''}</span></div>
       <div class="roof-wrap"><div class="roof" style="grid-template-columns:repeat(${I.cols}, ${cw}px)">${cells}</div></div>
+      ${live ? '' : '<div class="muted small" style="margin:8px 0 -4px"><span class="livebadge inl">● Direct</span> puissances actuelles des strings</div>'}
       <div class="strs">${strs}</div>
       <div class="stats" style="margin-top:12px">
-        <div>Rendement auj. <b>${ok(s.specYield) ? `${nf2.format(s.specYield)} kWh/kWc` : '—'}</b></div>
-        <div>Pic du jour <b>${s.peak ? `${fmtW(s.peak.w)} à ${fmtHM(s.peak.m)}` : '—'}</b></div>
+        <div>${today ? 'Rendement auj.' : 'Rendement'} <b>${ok(yieldP) ? `${(yieldP >= 100 ? nf0 : nf2).format(yieldP)} kWh/kWc` : '—'}</b></div>
+        <div>${today ? 'Pic du jour' : 'Pic'} <b>${peakP ? `${fmtW(peakP.w)} ${today ? 'à ' : ''}${esc(peakP.l)}` : '—'}</b></div>
       </div>`;
   }
 
@@ -2874,83 +3350,86 @@ class SolarPanel extends HTMLElement {
 
   /* ------------------------------ Bilan ------------------------------ */
   renderBalance(s) {
-    const t = s.today;
-    const sig = JSON.stringify([t, s.hasBattery]);
+    const P = this.period, now = this.model.now();
+    const t = this._periodTotals(s);
+    const title = pIsToday(P, now) ? 'Bilan du jour' : `Bilan · ${periodShort(P, now)}`;
+    const sig = JSON.stringify([this._periodKey(), t, s.hasBattery]);
     if (sig === this._sig.bal) return;
     this._sig.bal = sig;
-    const direct = Math.max(0, t.pv - t.bc - t.export);
-    const row = (title, total, parts) => {
+    const el = this.$('#cb-balance');
+    if (!t || t.err) { el.innerHTML = `<h2>${esc(title)}</h2>${t?.err ? `<div class="hint">${esc(t.err)}</div>` : '<div class="empty">Chargement…</div>'}`; return; }
+    const hasB = t.live ? s.hasBattery : t.hasBattery;
+    const direct = Math.max(0, t.pv - t.bc - t.exp);
+    const row = (ttl, total, parts) => {
       parts = parts.filter(Boolean);
-      const tot = parts.reduce((a, p) => a + Math.max(0, p.v), 0) || 1;
-      return `<div class="bal-row"><div class="t"><span>${title}</span><b>${fmtKWh(total)}</b></div>
+      const tot = parts.reduce((x, p) => x + Math.max(0, p.v), 0) || 1;
+      return `<div class="bal-row"><div class="t"><span>${ttl}</span><b>${fmtKWh(total)}</b></div>
         <div class="stack">${parts.map((p) => `<div style="flex-grow:${Math.max(0, p.v)};background:${p.c}" title="${p.l} : ${fmtKWh(p.v)}"></div>`).join('')}</div>
         <div class="bal-leg" style="grid-template-columns:repeat(${parts.length},minmax(0,1fr))">${parts.map((p) => `<span><i style="background:${p.c}"></i>${p.l}<b>${nf0.format((Math.max(0, p.v) / tot) * 100)} %</b>${fmtKWh(p.v)}</span>`).join('')}</div></div>`;
     };
-    this.$('#cb-balance').innerHTML = '<h2>Bilan du jour</h2>' +
-      row('Où part la production', t.pv, [{ l: 'Consommée', v: direct, c: 'var(--home)' }, s.hasBattery && { l: 'Batterie', v: t.bc, c: 'var(--battery)' }, { l: 'Injectée', v: t.export, c: 'var(--gridc)' }]) +
-      row("D'où vient la conso", t.load, [{ l: 'Solaire', v: direct, c: 'var(--solar)' }, s.hasBattery && { l: 'Batterie', v: t.bd, c: 'var(--battery)' }, { l: 'Réseau', v: t.import, c: 'var(--gridc)' }]);
+    el.innerHTML = `<h2>${esc(cap1(title))}</h2>` +
+      row('Où part la production', t.pv, [{ l: 'Consommée', v: direct, c: 'var(--home)' }, hasB && { l: 'Batterie', v: t.bc, c: 'var(--battery)' }, { l: 'Injectée', v: t.exp, c: 'var(--gridc)' }]) +
+      row("D'où vient la conso", t.load, [{ l: 'Solaire', v: direct, c: 'var(--solar)' }, hasB && { l: 'Batterie', v: t.bd, c: 'var(--battery)' }, { l: 'Réseau', v: t.imp, c: 'var(--gridc)' }]);
   }
 
   /* ---------------------------- Historique ---------------------------- */
   async renderHistory(force = false) {
     const el = this.$('#cb-history');
-    const P = this.ui.histPeriod, off = this.ui.histOffset, mode = this.ui.histMode;
+    const P = this.period, mode = this.ui.histMode, cmp = this.compare;
     const w = Math.max(320, el.clientWidth || 700);
-    const key = `${P}|${off}|${mode}|${w}|${this._root.dataset.theme}`;
+    const key = `${this._periodKey()}|${cmp}|${mode}|${w}|${this._root.dataset.theme}`;
     if (!force && key === this._sig.hist && Date.now() - (this._histAt || 0) < 120e3) return;
     this._sig.hist = key; this._histAt = Date.now();
     const tok = (this._histTok = (this._histTok || 0) + 1);
-    const R = this.model.periodRange(P, off);
     const head = `<div class="card-head"><h2>Historique</h2>
-        <div class="seg">${[['day', 'Jour'], ['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année']].map(([k, l]) => `<button class="${P === k ? 'on' : ''}" data-act="hp" data-p="${k}">${l}</button>`).join('')}</div></div>
-      <div class="card-head"><div class="hist-nav"><button class="btn icon" data-act="hn" data-d="-1" aria-label="Précédent">‹</button><span class="hist-title">${esc(R.title)}</span><button class="btn icon" data-act="hn" data-d="1" ${off >= 0 ? 'disabled' : ''} aria-label="Suivant">›</button></div>
         <div class="seg">${Object.entries(HIST_MODES).map(([k, v]) => `<button class="${mode === k ? 'on' : ''}" data-act="hm" data-m="${k}">${v.label}</button>`).join('')}</div></div>`;
     if (!el.querySelector('.chart') || !this._histData) el.innerHTML = head + `<div class="empty">Chargement des statistiques…</div>`;
-    const [data, prev] = await Promise.all([this.model.stats(P, off), this.model.stats(P, off - 1).catch(() => null)]);
+    const grain = energyGrain(P);
+    const [data, prev] = await Promise.all([this.model.stats(P, grain), cmp ? this.model.stats(compareRange(P), grain).catch(() => null) : null]);
     if (tok !== this._histTok) return;
-    this._histData = data;
+    this._histData = data; this._histPrev = prev && !prev.error ? prev : null;
     if (data.error) { el.innerHTML = head + `<div class="hint">${esc(data.error)}</div>`; return; }
-    const T = data.totals, PT = prev && !prev.error ? prev.totals : null;
+    const T = data.totals, PT = this._histPrev ? this._histPrev.totals : null;
     const hasB = data.hasBattery || this._snap?.hasBattery;
     const segs = HIST_MODES[mode].segs.filter(([k]) => hasB || (k !== 'bc' && k !== 'bd'));
     const delta = (a, b, inv = false) => {
-      if (!PT || off >= 0 || !ok(a) || !ok(b) || b < 0.05) return '';
+      if (!PT || !ok(a) || !ok(b) || b < 0.05) return '';
       const d = ((a - b) / b) * 100;
       if (Math.abs(d) < 0.5) return '';
       const good = inv ? d < 0 : d > 0;
-      return `<span class="delta ${good ? 'up' : 'down'}" title="vs période précédente">${d > 0 ? '+' : ''}${nf0.format(d)} %</span>`;
+      return `<span class="delta ${good ? 'up' : 'down'}" title="par rapport à la période précédente">${d > 0 ? '+' : ''}${nf0.format(d)} %</span>`;
     };
     const pr = this.model.prices();
     const tot = (l, v, d = '') => `<div>${l}<b>${v}${d}</b></div>`;
     el.innerHTML = head + `
       <div class="hleg">${mode === 'both'
         ? [['▲ Production', HIST_UP], ['▼ Consommation', HIST_DOWN]].map(([t, st]) => `<span class="grp"><b>${t}</b>${st.filter(([k]) => hasB || (k !== 'bc' && k !== 'bd')).map(([, l, c, op]) => `<span><i style="background:${c}${op < 1 ? `;opacity:${op}` : ''}"></i>${l}</span>`).join('')}</span>`).join('')
-        : `<span class="grp">${segs.map(([, l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}</span>`}</div>
-      <div class="chart" id="histWrap">${histSVG({ w, buckets: data.buckets, mode, hasBattery: hasB })}<div class="tip" id="histTip"></div></div>
+        : `<span class="grp">${segs.map(([, l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}</span>`}${PT ? '<span class="grp"><span><i style="background:var(--text-2);opacity:.35"></i>Période précédente</span></span>' : ''}</div>
+      <div class="chart" id="histWrap">${histSVG({ w, buckets: data.buckets, mode, hasBattery: hasB, prev: this._histPrev?.buckets })}<div class="tip" id="histTip"></div></div>
       <div class="totals">
         ${tot('Production', fmtKWh(T.pv), delta(T.pv, PT?.pv))}
         ${tot('Consommation', fmtKWh(T.load), delta(T.load, PT?.load, true))}
         ${tot('Soutirage', fmtKWh(T.imp), delta(T.imp, PT?.imp, true))}
-        ${tot('Injection', fmtKWh(T.exp))}
+        ${tot('Injection', fmtKWh(T.exp), delta(T.exp, PT?.exp))}
         ${tot('Autoconsommation', fmtPct(T.selfCons))}
         ${tot('Autoproduction', fmtPct(T.selfSuff))}
         ${tot('Rendement', ok(T.yield) ? `${nf1.format(T.yield)} kWh/kWc` : '—')}
         ${tot('Gain estimé', fmtMoney(T.avoided + T.revenue, pr.cur))}
       </div>
-      <div class="muted small" style="margin-top:8px">Source : ${esc(data.src)}${hasB && this._snap && !this._snap.hasBattery ? '' : ''} ${off < 0 ? '· % comparés à la période précédente ' : ''}· coût réseau ${fmtMoney(T.cost, pr.cur)}</div>`;
+      <div class="muted small" style="margin-top:8px">Source : ${esc(data.src)} · regroupement ${({ hour: 'par heure', day: 'par jour', month: 'par mois' })[data.R.stat]}${PT ? ' · % comparés à la période précédente' : ''} · coût réseau ${fmtMoney(T.cost, pr.cur)}</div>`;
   }
   _hoverHist(e) {
     const tip = this.$('#histTip'); if (!tip) return;
     const t = e?.target?.closest?.('.bar-hit');
     if (!t || !this._histData?.buckets) { tip.style.display = 'none'; return; }
-    const b = this._histData.buckets[+t.dataset.i];
+    const i = +t.dataset.i, b = this._histData.buckets[i];
     if (!b) return;
-    const R = this._histData.R;
-    const when = R.stat === 'hour' ? `${b.i}h – ${b.i + 1}h` : R.stat === 'day' ? cap1(fmtDate(addDays(R.start, b.i), { weekday: 'long', day: 'numeric', month: 'long' })) : cap1(fmtDate(new Date(R.start.getFullYear(), b.i, 1), { month: 'long', year: 'numeric' }));
+    const pb = this._histPrev?.buckets?.[i];
     const row = (c, l, v) => `<div class="row"><span><i style="background:${c}"></i>${l}</span><span>${fmtKWh(v)}</span></div>`;
     const hasB = this._histData.hasBattery;
-    tip.innerHTML = `<b>${when}</b>${row('var(--solar)', 'Production', b.pv)}${row('var(--home)', 'Consommation', b.load)}${row('var(--gridc)', 'Soutirage', b.imp)}${row('var(--gridc)', 'Injection', b.exp)}${hasB ? row('var(--battery)', 'Batterie ↑', b.bc) + row('var(--battery)', 'Batterie ↓', b.bd) : ''}
-      <div class="row"><span>Autoproduction</span><span>${b.load > 0 ? fmtPct(clamp(((b.load - b.imp) / b.load) * 100, 0, 100)) : '—'}</span></div>`;
+    tip.innerHTML = `<b>${esc(this._histData.R.when(i))}</b>${row('var(--solar)', 'Production', b.pv)}${row('var(--home)', 'Consommation', b.load)}${row('var(--gridc)', 'Soutirage', b.imp)}${row('var(--gridc)', 'Injection', b.exp)}${hasB ? row('var(--battery)', 'Batterie ↑', b.bc) + row('var(--battery)', 'Batterie ↓', b.bd) : ''}
+      <div class="row"><span>Autoproduction</span><span>${b.load > 0 ? fmtPct(clamp(((b.load - b.imp) / b.load) * 100, 0, 100)) : '—'}</span></div>
+      ${pb ? `<div class="row muted"><span>${esc(this._histPrev.R.when(i))}</span><span></span></div>${row('var(--text-2)', 'Production', pb.pv)}${row('var(--text-2)', 'Consommation', pb.load)}` : ''}`;
     tip.style.display = 'block';
     const wr = this.$('#histWrap').getBoundingClientRect();
     let left = e.clientX - wr.left + 14;
@@ -3226,12 +3705,8 @@ class SolarPanel extends HTMLElement {
       else if (act === 'reload-update') this._reloadForUpdate();
       else if (act === 'goto-alerts') this.$('#card-alerts')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       else if (act === 'tg') { const k = t.dataset.k; this.ui.series[k] = !this.ui.series[k]; this._sig.day = null; this._render(); }
-      else if (act === 'day-nav') this._setDay(addDays(this.ui.dayDate || startOfDay(this.model.now()), Number(t.dataset.d)));
-      else if (act === 'day-live') { if (this.ui.dayDate) this._setDay(null); this._animView(0, 1440); }
-      else if (act === 'day-pick') { const inp = this.$('#dayDate'); try { inp.showPicker(); } catch (err) { inp.style.pointerEvents = 'auto'; inp.style.opacity = '1'; inp.focus(); } }
-      else if (act === 'day-zoom') { const { a, b } = this.ui.view, c = this.ui.dayDate || !this._day?.live || this.ui.view.b - this.ui.view.a < 1440 ? (a + b) / 2 : clamp(this._day.minute, 0, 1440); if (t.dataset.z === 'reset') this._animView(0, 1440); else this._zoomAt(c, t.dataset.z === 'in' ? 0.5 : 2, true); }
-      else if (act === 'hp') { this.ui.histPeriod = t.dataset.p; this.ui.histOffset = 0; this.renderHistory(true); }
-      else if (act === 'hn') { this.ui.histOffset = Math.min(0, this.ui.histOffset + Number(t.dataset.d)); this.renderHistory(true); }
+      else if (act.startsWith('pb-')) this._pbClick(t);
+      else if (act === 'day-zoom') { const T = this._dayTotal(), { a, b } = this.ui.view, c = b - a < T || !ok(this._day?.minute) ? (a + b) / 2 : clamp(this._day.minute, 0, T); if (t.dataset.z === 'reset') this._animView(0, T); else this._zoomAt(c, t.dataset.z === 'in' ? 0.5 : 2, true); }
       else if (act === 'hm') { this.ui.histMode = t.dataset.m; this.renderHistory(true); }
       else if (act === 'ctab') { this.ui.ctlTab = t.dataset.t; this._sig.ctl = null; this._render(); }
       else if (act === 'ctl' && t.tagName === 'BUTTON') this._applyCtl(t);
@@ -3240,8 +3715,7 @@ class SolarPanel extends HTMLElement {
     });
     R.addEventListener('change', (e) => {
       const t = e.target;
-      if (t.dataset?.act === 'day-date') { const [y, mo, dd] = (t.value || '').split('-').map(Number); if (y) this._setDay(new Date(y, mo - 1, dd)); }
-      else if (t.dataset?.act === 'ctl' && t.tagName !== 'BUTTON') this._applyCtl(t);
+      if (t.dataset?.act === 'ctl' && t.tagName !== 'BUTTON') this._applyCtl(t);
       else if (t.dataset?.act === 'demo-batt') { this.cfg.general.demo_battery = t.checked; this._demoHass.setBattery(t.checked); this.model.statsCache.clear(); this.model.tick(true); this._sig = {}; this._render(); }
     });
     R.addEventListener('input', (e) => {
@@ -3264,8 +3738,11 @@ class SolarPanel extends HTMLElement {
     R.addEventListener('pointerup', (e) => this._dayPointerUp(e));
     R.addEventListener('pointercancel', (e) => { this._ptrs?.delete(e.pointerId); this._pinch = null; this._navDrag = null; if (this._dayDrag) this._dayPointerUp(e); this._hoverDay(null); });
     R.addEventListener('wheel', (e) => this._dayWheel(e), { passive: false });
-    R.addEventListener('dblclick', (e) => { if (e.target.closest?.('#dayWrap, #dayNav')) this._animView(0, 1440); });
-    R.addEventListener('keydown', (e) => this._dayKey(e));
+    R.addEventListener('dblclick', (e) => { if (e.target.closest?.('#dayWrap, #dayNav')) this._animView(0, this._dayTotal()); });
+    R.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && (this._pick || this._pbMenu)) { this._pick = null; this._pbMenu = false; this._renderBar(); this.$('#pbar .pb-date')?.focus(); e.preventDefault(); return; }
+      this._dayKey(e);
+    });
     R.addEventListener('pointermove', (e) => {
       if (this._dayPointerMove(e)) return;
       if (e.target.closest?.('#dayWrap')) this._hoverDay(e); else this._hoverDay(null);
@@ -3275,6 +3752,172 @@ class SolarPanel extends HTMLElement {
     this.addEventListener('pointerleave', () => { this._hoverDay(null); this._hoverHist(null); this._hoverFc(null); });
   }
 }
+/* ======================================================================
+ * Bandeau de période en bas de page, identique à celui du tableau Énergie de HA :
+ * [calendrier + libellé] … [Maintenant] [‹] [›] [⋮]
+ * Le sélecteur propose les mêmes raccourcis que HA et un calendrier de plage
+ * (Annuler / Sélectionner). Le menu ⋮ contient « Comparer les données » et
+ * « Télécharger les données ».
+ * ==================================================================== */
+const PERIOD_STORE_KEYS = ['energy-default-period-_energy_energy', 'solar-panel-default-period'];
+const LIVE_CARDS = ['flow', 'battery', 'alerts', 'controls', 'loads', 'sensors', 'forecast'];
+const PB_ICON = {
+  cal: '<rect x="-10" y="-9" width="20" height="19" rx="3"/><path d="M-10,-3 H10 M-5,-12 V-6 M5,-12 V-6"/><rect x="2" y="2" width="4" height="4" rx="1" fill="currentColor" stroke="none"/>',
+  dots: '<circle cx="0" cy="-7" r="1.6" fill="currentColor"/><circle r="1.6" fill="currentColor"/><circle cx="0" cy="7" r="1.6" fill="currentColor"/>',
+  prev: '<path d="M4,-8 L-4,0 L4,8"/>',
+  next: '<path d="M-4,-8 L4,0 L-4,8"/>',
+  now: '<path d="M-11,1 L0,-9 L11,1"/><path d="M-7,-2 V10 H-1"/><circle cx="5" cy="6" r="5"/><path d="M5,3.5 V6 L7,7.5"/>',
+  chkOn: '<rect x="-9" y="-9" width="18" height="18" rx="3"/><path d="M-5,0 L-1.5,4 L5.5,-4"/>',
+  chkOff: '<rect x="-9" y="-9" width="18" height="18" rx="3"/>',
+  dl: '<path d="M0,-10 V5 M-6,-1 L0,5 L6,-1 M-10,10 H10"/>',
+};
+const pbIcon = (n, size = 20) => `<svg width="${size}" height="${size}" viewBox="-14 -14 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PB_ICON[n]}</svg>`;
+
+Object.assign(SolarPanel.prototype, {
+  /* Période au démarrage : le dernier raccourci mémorisé (partagé avec le tableau Énergie de HA). */
+  _initPeriod() {
+    let key = null;
+    try { for (const k of PERIOD_STORE_KEYS) { const v = localStorage.getItem(k); if (v && PERIOD_PRESETS.some(([p]) => p === v)) { key = v; break; } } } catch (e) { /* stockage indisponible */ }
+    if (!key) key = 'today'; // comme HA : « Aujourd'hui » tant qu'aucun raccourci n'a été choisi
+    this.period = presetRange(key, this.model.now());
+    this.compare = false;
+    this.ui.view = { a: 0, b: pDays(this.period) * 1440 };
+  },
+  _storePreset(k) {
+    try { for (const s of PERIOD_STORE_KEYS) localStorage.setItem(s, k); } catch (e) { /* stockage indisponible */ }
+  },
+  _periodKey(P = this.period) { return `${P.start.getTime()}|${P.end.getTime()}`; },
+
+  setPeriod(P) {
+    if (!P || this._periodKey(P) === this._periodKey()) { this._renderBar(); return; }
+    this.period = { start: new Date(P.start), end: new Date(P.end) };
+    this.ui.view = { a: 0, b: pDays(this.period) * 1440 };
+    this._dayData = null; this._daySel = null; this._hoverDay?.(null);
+    for (const k of ['day', 'hist', 'kpis', 'bal', 'roof']) this._sig[k] = null;
+    this._root?.classList.toggle('past', !pIncludesNow(this.period, this.model.now()));
+    this._renderBar();
+    this._render();
+  },
+
+  /* ------------------------------ Bandeau ------------------------------ */
+  _renderBar() {
+    const el = this.$('#pbar'); if (!el || !this.period) return;
+    const L = periodLabel(this.period, this.model.now());
+    const narrow = this._narrowBar();
+    const menu = this._pbMenu ? `<div class="pb-menu" role="menu">
+        ${narrow ? `<button role="menuitem" data-act="pb-now">${pbIcon('now', 20)}Maintenant</button>` : ''}
+        <button role="menuitemcheckbox" aria-checked="${this.compare}" data-act="pb-compare">${pbIcon(this.compare ? 'chkOn' : 'chkOff', 20)}Comparer les données</button>
+        <button role="menuitem" data-act="pb-csv">${pbIcon('dl', 20)}Télécharger les données</button>
+      </div>` : '';
+    el.innerHTML = `${this._pbMenu || this._pick ? `<div class="pb-backdrop ${this._pick ? 'dim' : ''}" data-act="pb-close"></div>` : ''}
+      <div class="pb-in">
+        <button class="pb-date" data-act="pb-open" aria-haspopup="dialog" aria-label="Choisir la période : ${esc(L.title)} ${esc(L.sub)}">
+          <span class="pb-cal">${pbIcon('cal', 22)}</span>
+          <span class="pb-t"><b>${esc(L.title)}</b>${L.sub ? `<small>${esc(L.sub)}</small>` : ''}</span>
+          ${this._pbLoading ? '<span class="pb-spin" aria-label="Chargement"></span>' : ''}
+        </button>
+        <div class="pb-acts">
+          ${narrow ? '' : '<button class="pb-now" data-act="pb-now">Maintenant</button>'}
+          <button class="pb-ib" data-act="pb-prev" aria-label="Précédent" title="Précédent">${pbIcon('prev', 20)}</button>
+          <button class="pb-ib" data-act="pb-next" aria-label="Suivant" title="Suivant">${pbIcon('next', 20)}</button>
+          <button class="pb-ib" data-act="pb-menu" aria-label="Plus d’options" aria-haspopup="menu" aria-expanded="${!!this._pbMenu}">${pbIcon('dots', 20)}</button>
+        </div>
+        ${menu}
+        ${this._pick ? this._pickerHTML(narrow) : ''}
+      </div>`;
+  },
+  _narrowBar() { return (this.clientWidth || 1000) < 600 || this._narrow; },
+
+  /* --------------------------- Sélecteur de dates --------------------------- */
+  _pickerHTML(narrow) {
+    const p = this._pick, m = p.month, now = this.model.now();
+    const first = new Date(m.getFullYear(), m.getMonth(), 1), off = (first.getDay() + 6) % 7;
+    const s = p.start && startOfDay(p.start), e = p.end && startOfDay(p.end), today = dayKey(now);
+    const cells = [];
+    for (let i = 0; i < 42; i++) {
+      const d = addDays(first, i - off);
+      if (i >= 35 && d.getMonth() !== m.getMonth()) break;
+      const k = dayKey(d);
+      const cls = ['pb-d'];
+      if (d.getMonth() !== m.getMonth()) cls.push('out');
+      if (k === today) cls.push('today');
+      const inR = s && e && d >= s && d <= e;
+      if (inR) cls.push('in');
+      if (s && k === dayKey(s)) cls.push('s');
+      if ((e && k === dayKey(e)) || (s && !e && k === dayKey(s))) cls.push('e');
+      cells.push(`<button class="${cls.join(' ')}" data-act="pb-day" data-d="${k}" aria-pressed="${!!(inR || (s && k === dayKey(s)))}" aria-label="${esc(fmtDate(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}"><span>${d.getDate()}</span></button>`);
+    }
+    const presets = PERIOD_PRESETS.map(([k, l]) => `<button class="pb-pre" data-act="pb-preset" data-k="${k}">${l}</button>`).join('');
+    return `<div class="pb-pop ${narrow ? 'narrow' : ''}" role="dialog" aria-label="Choisir une période">
+      <div class="pb-body">
+        <div class="pb-presets">${presets}</div>
+        <div class="pb-calbox">
+          <div class="pb-calh">
+            <button class="pb-ib" data-act="pb-m" data-d="-1" aria-label="Mois précédent">${pbIcon('prev', 18)}</button>
+            <b>${esc(fmtDate(m, { month: 'long', year: 'numeric' }))}</b>
+            <button class="pb-ib" data-act="pb-mtoday" aria-label="Revenir au mois en cours" title="Mois en cours">${pbIcon('cal', 18)}</button>
+            <button class="pb-ib" data-act="pb-m" data-d="1" aria-label="Mois suivant">${pbIcon('next', 18)}</button>
+          </div>
+          <div class="pb-grid">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((x) => `<span class="pb-wd">${x}</span>`).join('')}${cells.join('')}</div>
+        </div>
+      </div>
+      <div class="pb-foot"><button class="pb-txt" data-act="pb-close">Annuler</button><button class="pb-ok" data-act="pb-apply" ${p.start ? '' : 'disabled'}>Sélectionner</button></div>
+    </div>`;
+  },
+
+  _pbClick(t) {
+    const a = t.dataset.act;
+    if (a === 'pb-open') { this._pbMenu = false; this._pick = { start: this.period.start, end: this.period.end, month: pStartOfMonth(this.period.end) }; }
+    else if (a === 'pb-close') { this._pick = null; this._pbMenu = false; }
+    else if (a === 'pb-menu') { this._pick = null; this._pbMenu = !this._pbMenu; }
+    else if (a === 'pb-prev' || a === 'pb-next') { this._pbMenu = false; return this.setPeriod(shiftRange(this.period, a === 'pb-next')); }
+    else if (a === 'pb-now') {
+      this._pbMenu = false;
+      try { if (localStorage.getItem(PERIOD_STORE_KEYS[0]) === 'yesterday') this._storePreset('today'); } catch (e) { /* rien */ }
+      return this.setPeriod(nowRange(this.period, this.model.now()));
+    }
+    else if (a === 'pb-compare') { this.compare = !this.compare; this._pbMenu = false; for (const k of ['day', 'hist', 'kpis']) this._sig[k] = null; this._render(); }
+    else if (a === 'pb-csv') { this._pbMenu = false; this._downloadCSV(); }
+    else if (a === 'pb-preset') { const k = t.dataset.k; this._storePreset(k); this._pick = null; return this.setPeriod(presetRange(k, this.model.now())); }
+    else if (a === 'pb-m') { const m = this._pick.month; this._pick.month = new Date(m.getFullYear(), m.getMonth() + Number(t.dataset.d), 1); }
+    else if (a === 'pb-mtoday') { this._pick.month = pStartOfMonth(this.model.now()); }
+    else if (a === 'pb-day') {
+      const [y, mo, d] = t.dataset.d.split('-').map(Number), day = new Date(y, mo - 1, d), p = this._pick;
+      if (!p.start || p.end) { p.start = day; p.end = null; }
+      else if (day < startOfDay(p.start)) { p.end = startOfDay(p.start); p.start = day; }
+      else p.end = day;
+      if (day.getMonth() !== p.month.getMonth()) p.month = pStartOfMonth(day);
+    }
+    else if (a === 'pb-apply') {
+      const p = this._pick; if (!p?.start) return;
+      this._pick = null;
+      return this.setPeriod({ start: startOfDay(p.start), end: pEndOfDay(p.end || p.start) });
+    }
+    this._renderBar();
+    if (a === 'pb-open' || a === 'pb-menu') this.$('#pbar .pb-pop .pb-pre, #pbar .pb-menu button')?.focus();
+  },
+
+  /* ------------------- Téléchargement des données (CSV) ------------------- */
+  async _downloadCSV() {
+    const data = await this.model.stats(this.period);
+    if (data.error) { this.toast(data.error, true); return; }
+    const f = (v) => (ok(v) ? (Math.round(v * 1000) / 1000).toString() : '');
+    const head = ['periode', 'production_kwh', 'consommation_kwh', 'autoconsommee_kwh', 'soutirage_kwh', 'injection_kwh', 'batterie_charge_kwh', 'batterie_decharge_kwh'];
+    const rows = data.buckets.map((b, i) => {
+      const t = data.R.starts[i];
+      const when = data.R.stat === 'hour' ? `${isoDate(t)} ${String(t.getHours()).padStart(2, '0')}:00` : data.R.stat === 'day' ? isoDate(t) : `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`;
+      return [when, f(b.pv), f(b.load), f(b.direct), f(b.imp), f(b.exp), f(b.bc), f(b.bd)].join(',');
+    });
+    const csv = [head.join(','), ...rows].join('\n');
+    const name = `solar-panel_${isoDate(this.period.start)}_${isoDate(this.period.end)}.csv`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = name;
+    this.shadowRoot.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    this._lastCSV = { name, csv };
+  },
+});
 /* ======================================================================
  * Popup de configuration (100 % des réglages)
  * ==================================================================== */
@@ -3722,4 +4365,4 @@ Object.assign(SolarPanel.prototype, {
 /* ============================ Enregistrement ============================ */
 if (!customElements.get('solar-panel')) customElements.define('solar-panel', SolarPanel);
 console.info(`%c SOLAR-PANEL %c v${VERSION} `, 'background:#c98500;color:#fff;font-weight:700;border-radius:3px 0 0 3px', 'background:#232321;color:#fff;border-radius:0 3px 3px 0');
-export { SolarPanel, DemoHass, Model, SENSORS, CONTROLS, DEFAULT_CONFIG, entityName };
+export { SolarPanel, DemoHass, Model, SENSORS, CONTROLS, DEFAULT_CONFIG, entityName, presetRange, shiftRange, nowRange, simpleRange, periodLabel, compareRange, energyGrain, powerGrain };

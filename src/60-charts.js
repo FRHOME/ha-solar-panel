@@ -21,41 +21,67 @@ const ICON = {
 const LOAD_ICONS = { heater: 'Chauffe-eau', ac: 'Climatisation', ev: 'Véhicule électrique', pump: 'Pompe / piscine', plug: 'Prise / appareil', bolt: 'Autre' };
 const icon = (name, size = 20, sw = 1.8) => `<svg width="${size}" height="${size}" viewBox="-14 -14 28 28" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${ICON[name] || ICON.bolt}</svg>`;
 
-/* Tracés limités à la plage visible [a, b] (minutes), avec un point de marge de chaque côté. */
-function pathOf(arr, x, y, a = 0, b = 1440) {
+/* Tracés limités à la plage visible [a, b] (minutes depuis le début de la période), avec un point de marge
+   de chaque côté. st = pas des données en minutes (5 min, 1 h ou 1 jour). */
+function pathOf(arr, x, y, a = 0, b = 1440, st = STEP) {
   let d = '', pen = false;
-  const i0 = Math.max(0, Math.floor(a / STEP) - 1), i1 = Math.min((arr?.length || 0) - 1, Math.ceil(b / STEP) + 1);
+  const i0 = Math.max(0, Math.floor(a / st) - 1), i1 = Math.min((arr?.length || 0) - 1, Math.ceil(b / st) + 1);
   for (let i = i0; i <= i1; i++) {
     const v = arr[i];
     if (!ok(v)) { pen = false; continue; }
-    d += `${pen ? 'L' : 'M'}${x(i * STEP + STEP / 2).toFixed(1)},${y(v).toFixed(1)}`; pen = true;
+    d += `${pen ? 'L' : 'M'}${x(i * st + st / 2).toFixed(1)},${y(v).toFixed(1)}`; pen = true;
   }
   return d;
 }
-function areaOf(arr, x, y, a = 0, b = 1440) {
+function areaOf(arr, x, y, a = 0, b = 1440, st = STEP) {
   if (!arr?.length) return '';
-  const i0 = Math.max(0, Math.floor(a / STEP) - 1), i1 = Math.min(arr.length - 1, Math.ceil(b / STEP) + 1);
+  const i0 = Math.max(0, Math.floor(a / st) - 1), i1 = Math.min(arr.length - 1, Math.ceil(b / st) + 1);
   if (i1 < i0) return '';
-  const pts = [];
-  for (let i = i0; i <= i1; i++) pts.push(`${x(i * STEP + STEP / 2).toFixed(1)},${y(ok(arr[i]) ? Math.max(0, arr[i]) : 0).toFixed(1)}`);
-  return `M${x(i0 * STEP + STEP / 2).toFixed(1)},${y(0).toFixed(1)}L${pts.join('L')}L${x(i1 * STEP + STEP / 2).toFixed(1)},${y(0).toFixed(1)}Z`;
+  // aire découpée là où les données manquent (futur, trous)
+  let d = '', run = [];
+  const flush = () => { if (run.length) { d += `M${run[0][0]},${y(0).toFixed(1)}L${run.map((p) => p.join(',')).join('L')}L${run[run.length - 1][0]},${y(0).toFixed(1)}Z`; run = []; } };
+  for (let i = i0; i <= i1; i++) {
+    if (!ok(arr[i])) { flush(); continue; }
+    run.push([x(i * st + st / 2).toFixed(1), y(Math.max(0, arr[i])).toFixed(1)]);
+  }
+  flush();
+  return d;
 }
-/* Graduations horaires adaptées au zoom (au moins ~64 px entre deux étiquettes). */
-function timeTicks(a, b, pw) {
-  const span = b - a;
-  const step = [5, 10, 15, 30, 60, 120, 180, 240, 360].find((st) => (pw * st) / span >= 64) || 360;
-  const out = [];
-  for (let m = Math.ceil(a / step) * step; m <= b + 1e-6; m += step) out.push({ m, l: step < 60 || m % 60 ? fmtHM(m) : `${Math.floor(m / 60)}h` });
+/* Graduations adaptées au zoom (au moins ~64 px entre deux étiquettes), sur une ou plusieurs journées. */
+function timeTicks(a, b, pw, t0 = null) {
+  const span = b - a, out = [];
+  const dayOf = (m) => (t0 ? addDays(t0, Math.floor(m / 1440)) : null);
+  if (span > 60 * 1440 && t0) {
+    // plusieurs mois : un repère par mois (ou tous les 2, 3, 6 mois)
+    const every = [1, 2, 3, 6, 12].find((k) => (pw * 30.4 * 1440 * k) / span >= 64) || 12;
+    for (let d = pStartOfMonth(dayOf(a)); ; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+      const m = Math.round((d - t0) / P_DAY) * 1440;
+      if (m > b) break;
+      if (m >= a && d.getMonth() % every === 0) out.push({ m, l: cap1(fmtDate(d, { month: 'short', ...(d.getMonth() === 0 ? { year: '2-digit' } : {}) }).replace('.', '')) });
+    }
+    return out;
+  }
+  const step = [5, 10, 15, 30, 60, 120, 180, 240, 360, 720, 1440, 2880, 10080, 20160].find((st) => (pw * st) / span >= 64) || 20160;
+  for (let m = Math.ceil(a / step) * step; m <= b + 1e-6; m += step) {
+    let l;
+    if (m % 1440 === 0 && t0 && (step >= 720 || span > 1440 || m > 0)) {
+      const d = dayOf(m);
+      l = step >= 10080 ? fmtDate(d, { day: 'numeric', month: 'short' }) : cap1(fmtDate(d, { weekday: 'short', day: 'numeric' }).replace('.', ''));
+      if (span <= 1440 && step < 720) l = `${l} 0h`;
+    } else l = step < 60 || m % 60 ? fmtHM(m % 1440) : `${Math.floor((m % 1440) / 60)}h`;
+    out.push({ m, l });
+  }
   return out;
 }
 const DAY_GEO = { H: 250, ml: 44, mr: 12, mt: 18, mb: 24 };
 
 /* Courbe d'une journée : une seule échelle (kW), recalée sur la plage visible [a, b]. */
-function dayChartSVG({ w, S, fc, minute, tg, sun, a = 0, b = 1440, sel }) {
+function dayChartSVG({ w, S, fc, minute, tg, sun, a = 0, b = 1440, sel, prev }) {
+  const st = S.step || STEP;
   const { H, ml, mr, mt, mb } = DAY_GEO, pw = w - ml - mr, ph = H - mt - mb;
   const imp = (S.grid || []).map((v) => (ok(v) ? Math.max(0, v) : null));
   const exp = (S.grid || []).map((v) => (ok(v) ? Math.max(0, -v) : null));
-  const i0 = Math.max(0, Math.floor(a / STEP)), i1 = Math.ceil(b / STEP);
+  const i0 = Math.max(0, Math.floor(a / st)), i1 = Math.ceil(b / st);
   const vis = [];
   const take = (arr) => { for (let i = i0; i <= i1 && i < (arr?.length || 0); i++) if (ok(arr[i])) vis.push(arr[i]); };
   if (tg.pv) take(S.pv);
@@ -63,24 +89,26 @@ function dayChartSVG({ w, S, fc, minute, tg, sun, a = 0, b = 1440, sel }) {
   if (tg.forecast) fc.forEach((p) => { if (p.m >= a - 60 && p.m <= b + 60) vis.push(p.w); });
   if (tg.import) take(imp);
   if (tg.export) take(exp);
+  if (prev && tg.pv) take(prev);
   const ax = niceAxis((Math.max(400, ...vis) / 1000) * 1.06);
   const x = (m) => ml + ((m - a) / (b - a)) * pw;
   const y = (wv) => mt + ph - (wv / 1000 / ax.max) * ph;
   let g = '';
   for (let v = 0; v <= ax.max + 1e-9; v += ax.step) g += `<line class="gridl" x1="${ml}" x2="${w - mr}" y1="${y(v * 1000)}" y2="${y(v * 1000)}"/><text x="${ml - 8}" y="${y(v * 1000) + 4}" text-anchor="end">${nf1.format(v).replace(/,0$/, '')}</text>`;
-  const xt = timeTicks(a, b, pw).map((t) => { const xx = x(t.m), an = xx < ml + 16 ? 'start' : xx > w - mr - 16 ? 'end' : 'middle'; return `<text x="${xx.toFixed(1)}" y="${H - 6}" text-anchor="${an}">${t.l}</text>`; }).join('');
+  const xt = timeTicks(a, b, pw, S.t0).map((t) => { const xx = x(t.m), an = xx < ml + 16 ? 'start' : xx > w - mr - 16 ? 'end' : 'middle'; return `<text x="${xx.toFixed(1)}" y="${H - 6}" text-anchor="${an}">${t.l}</text>`; }).join('');
   const band = sun ? `<rect x="${x(sun.sr)}" y="${mt}" width="${Math.max(0, x(sun.ss) - x(sun.sr))}" height="${ph}" fill="var(--solar)" opacity=".045"/>` : '';
   const fcPts = fc.filter((p) => p.m >= a - 90 && p.m <= b + 90);
   const fcPath = fcPts.length ? 'M' + fcPts.map((p) => `${x(p.m).toFixed(1)},${y(p.w).toFixed(1)}`).join('L') : '';
   const parts = [];
-  if (tg.pv) parts.push(`<path d="${areaOf(S.pv, x, y, a, b)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y, a, b)}" fill="none" stroke="var(--solar)" stroke-width="2" stroke-linejoin="round"/>`);
+  if (prev && tg.pv) parts.push(`<path d="${pathOf(prev, x, y, a, b, st)}" fill="none" stroke="var(--text-2)" stroke-width="1.5" stroke-dasharray="1 3" stroke-linecap="round" opacity=".8"/>`);
+  if (tg.pv) parts.push(`<path d="${areaOf(S.pv, x, y, a, b, st)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y, a, b, st)}" fill="none" stroke="var(--solar)" stroke-width="2" stroke-linejoin="round"/>`);
   if (tg.forecast && fcPath) parts.push(`<path d="${fcPath}" fill="none" stroke="var(--solar)" stroke-width="1.6" stroke-dasharray="5 4" opacity=".9"/>`);
-  if (tg.import) parts.push(`<path d="${pathOf(imp, x, y, a, b)}" fill="none" stroke="var(--gridc)" stroke-width="2"/>`);
-  if (tg.export) parts.push(`<path d="${pathOf(exp, x, y, a, b)}" fill="none" stroke="var(--gridc)" stroke-width="2" stroke-dasharray="2 3"/>`);
-  if (tg.load) parts.push(`<path d="${pathOf(S.load, x, y, a, b)}" fill="none" stroke="var(--home)" stroke-width="2" stroke-linejoin="round"/>`);
+  if (tg.import) parts.push(`<path d="${pathOf(imp, x, y, a, b, st)}" fill="none" stroke="var(--gridc)" stroke-width="2"/>`);
+  if (tg.export) parts.push(`<path d="${pathOf(exp, x, y, a, b, st)}" fill="none" stroke="var(--gridc)" stroke-width="2" stroke-dasharray="2 3"/>`);
+  if (tg.load) parts.push(`<path d="${pathOf(S.load, x, y, a, b, st)}" fill="none" stroke="var(--home)" stroke-width="2" stroke-linejoin="round"/>`);
   const now = ok(minute) && minute >= a && minute <= b ? `<line class="nowline" x1="${x(minute)}" x2="${x(minute)}" y1="${mt}" y2="${mt + ph}"/>` : '';
   const selR = sel ? `<rect x="${Math.min(x(sel[0]), x(sel[1]))}" y="${mt}" width="${Math.abs(x(sel[1]) - x(sel[0]))}" height="${ph}" fill="var(--text)" opacity=".08" stroke="var(--text-2)" stroke-dasharray="3 3"/>` : '';
-  const svg = `<svg viewBox="0 0 ${w} ${H}" height="${H}" role="img" aria-label="Puissances de la journée, de ${fmtHM(a)} à ${fmtHM(Math.min(b, 1439))}">
+  const svg = `<svg viewBox="0 0 ${w} ${H}" height="${H}" role="img" aria-label="Courbe de puissance">
     <defs><clipPath id="dayClip"><rect x="${ml}" y="0" width="${pw}" height="${H}"/></clipPath></defs>
     <g class="axis">${g}${xt}<text x="${ml - 8}" y="8" text-anchor="end">kW</text></g>
     <g clip-path="url(#dayClip)">${band}${parts.join('')}${now}${selR}</g>
@@ -90,14 +118,15 @@ function dayChartSVG({ w, S, fc, minute, tg, sun, a = 0, b = 1440, sel }) {
 /* Vue d'ensemble de la journée avec la fenêtre visible (glisser pour se déplacer). */
 const NAV_H = 38;
 function navSVG({ w, S, a, b, minute, fc = [] }) {
+  const st = S.step || STEP, T = S.total || 1440;
   const ml = DAY_GEO.ml, mr = DAY_GEO.mr, pw = w - ml - mr, H = NAV_H, mt = 3, ph = H - 6;
   const mx = Math.max(400, ...(S.pv || []).filter(ok), ...(S.load || []).filter(ok), ...fc.map((p) => p.w));
-  const x = (m) => ml + (m / 1440) * pw, y = (v) => mt + ph - (Math.max(0, v) / mx) * ph;
-  const xa = x(a), xb = x(b), full = a <= 0 && b >= 1440;
+  const x = (m) => ml + (m / T) * pw, y = (v) => mt + ph - (Math.max(0, v) / mx) * ph;
+  const xa = x(a), xb = x(b), full = a <= 0 && b >= T;
   return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-hidden="true">
     <rect x="${ml}" y="${mt}" width="${pw}" height="${ph}" rx="6" fill="var(--surface-2)"/>
-    <path d="${areaOf(S.pv, x, y)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y)}" fill="none" stroke="var(--solar)" stroke-width="1.2"/>
-    <path d="${pathOf(S.load, x, y)}" fill="none" stroke="var(--home)" stroke-width="1" opacity=".8"/>
+    <path d="${areaOf(S.pv, x, y, 0, T, st)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y, 0, T, st)}" fill="none" stroke="var(--solar)" stroke-width="1.2"/>
+    <path d="${pathOf(S.load, x, y, 0, T, st)}" fill="none" stroke="var(--home)" stroke-width="1" opacity=".8"/>
     ${fc.length ? `<path d="M${fc.map((p) => `${x(p.m).toFixed(1)},${y(p.w).toFixed(1)}`).join('L')}" fill="none" stroke="var(--solar)" stroke-width="1" stroke-dasharray="3 3"/>` : ''}
     ${ok(minute) ? `<line x1="${x(minute)}" x2="${x(minute)}" y1="${mt}" y2="${mt + ph}" stroke="var(--crit)" stroke-width="1.2"/>` : ''}
     ${full ? '' : `<rect x="${ml}" y="${mt}" width="${Math.max(0, xa - ml)}" height="${ph}" fill="var(--surface)" opacity=".72"/><rect x="${xb}" y="${mt}" width="${Math.max(0, ml + pw - xb)}" height="${ph}" fill="var(--surface)" opacity=".72"/>`}
@@ -106,10 +135,10 @@ function navSVG({ w, S, a, b, minute, fc = [] }) {
     <rect data-nav="r" x="${xb - 5}" y="${mt + ph / 2 - 9}" width="10" height="18" rx="3" fill="var(--surface)" stroke="var(--text-2)" stroke-width="1.2"/>
   </svg>`;
 }
-function socSVG({ w, soc, minute, reserve, a = 0, b = 1440 }) {
+function socSVG({ w, soc, minute, reserve, a = 0, b = 1440, st = STEP }) {
   const H = 78, ml = DAY_GEO.ml, mr = DAY_GEO.mr, mt = 6, ph = H - mt - 16, pw = w - ml - mr;
   const x = (m) => ml + ((m - a) / (b - a)) * pw, y = (v) => mt + ph - (v / 100) * ph;
-  const line = pathOf(soc, x, y, a, b);
+  const line = pathOf(soc, x, y, a, b, st);
   const area = line ? `${line}L${line.match(/([\d.]+),[\d.]+$/)?.[1] || ml},${y(0)}L${line.match(/^M([\d.]+)/)?.[1] || ml},${y(0)}Z` : '';
   return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-label="État de charge de la batterie">
     <defs><clipPath id="socClip"><rect x="${ml}" y="0" width="${pw}" height="${H}"/></clipPath></defs>
@@ -154,12 +183,13 @@ const botRound = (x, y, w, h, r = 4) => {
   const rr = Math.min(r, h, w / 2);
   return `M${x},${y}H${x + w}V${y + h - rr}Q${x + w},${y + h} ${x + w - rr},${y + h}H${x + rr}Q${x},${y + h} ${x},${y + h - rr}Z`;
 };
-function histMirrorSVG({ w, buckets, hasBattery }) {
+function histMirrorSVG({ w, buckets, hasBattery, prev }) {
   const H = 300, ml = 40, mr = 6, mt = 22, mb = 24, pw = w - ml - mr, ph = H - mt - mb;
   const noB = ([k]) => hasBattery || (k !== 'bc' && k !== 'bd');
   const up = HIST_UP.filter(noB), dn = HIST_DOWN.filter(noB);
   const tot = (b, st) => st.reduce((s, [k]) => s + Math.max(0, b[k] || 0), 0);
-  const maxU = Math.max(0.2, ...buckets.map((b) => tot(b, up))), maxD = Math.max(0.2, ...buckets.map((b) => tot(b, dn)));
+  const P = prev || [];
+  const maxU = Math.max(0.2, ...buckets.map((b) => tot(b, up)), ...P.map((b) => (b ? tot(b, up) : 0))), maxD = Math.max(0.2, ...buckets.map((b) => tot(b, dn)), ...P.map((b) => (b ? tot(b, dn) : 0)));
   const ax = niceAxis(Math.max(maxU, maxD) * 1.05);
   // l'axe zéro est placé selon les maxima de chaque côté (avec un minimum de 25 % pour chaque moitié)
   const nu = Math.max(1, Math.ceil((maxU * 1.05) / ax.step)), nd = Math.max(1, Math.ceil((maxD * 1.05) / ax.step));
@@ -169,10 +199,21 @@ function histMirrorSVG({ w, buckets, hasBattery }) {
   for (let k = 1; k <= nd; k++) { const yy = y0 + k * ax.step * sd; g += `<line class="gridl" x1="${ml}" x2="${w - mr}" y1="${yy}" y2="${yy}"/><text x="${ml - 6}" y="${yy + 4}" text-anchor="end">${fmtKWhShort(k * ax.step)}</text>`; }
   g += `<line x1="${ml}" x2="${w - mr}" y1="${y0}" y2="${y0}" stroke="var(--text-2)" stroke-width="1"/><text x="${ml - 6}" y="${y0 + 4}" text-anchor="end">0</text>`;
   const n = buckets.length, bw = pw / n, gap = Math.max(2, Math.min(12, bw * 0.3));
-  const every = n > 24 ? 5 : n > 12 ? 3 : 1;
+  const every = Math.max(1, Math.ceil(n / Math.max(1, pw / 42)));
   let bars = '';
   buckets.forEach((b, i) => {
-    const bx = ml + i * bw + gap / 2, bwi = Math.max(1, bw - gap), r = Math.min(4, bwi / 2);
+    let bx = ml + i * bw + gap / 2, bwi = Math.max(1, bw - gap);
+    if (prev) {
+      // comparaison : période précédente en barre grisée à gauche, comme le tableau Énergie
+      const gw = Math.max(1, bwi * 0.4), pb = P[i];
+      if (pb) {
+        const vu = tot(pb, up) * su, vd = tot(pb, dn) * sd;
+        if (vu > 0.5) bars += `<path d="${topRound(bx, y0 - vu, gw, vu, Math.min(3, gw / 2))}" fill="var(--text-2)" fill-opacity=".28"/>`;
+        if (vd > 0.5) bars += `<path d="${botRound(bx, y0, gw, vd, Math.min(3, gw / 2))}" fill="var(--text-2)" fill-opacity=".28"/>`;
+      }
+      bx += gw + 1; bwi = Math.max(1, bwi - gw - 1);
+    }
+    const r = Math.min(4, bwi / 2);
     for (const [st, dir] of [[up, -1], [dn, 1]]) {
       const vis = st.filter(([k]) => (b[k] || 0) > 0.0005);
       let acc = 0;
@@ -186,29 +227,36 @@ function histMirrorSVG({ w, buckets, hasBattery }) {
         bars += last ? `<path d="${dir < 0 ? topRound(bx, yy, bwi, h, r) : botRound(bx, yy, bwi, h, r)}" fill="${col}"${fo}/>` : `<rect x="${bx}" y="${yy}" width="${bwi}" height="${h}" fill="${col}"${fo}/>`;
       });
     }
-    if (i % every === 0 || n <= 12) bars += `<text x="${bx + bwi / 2}" y="${H - 6}" text-anchor="middle">${esc(b.label)}</text>`;
+    if (i % every === 0) bars += `<text x="${ml + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(b.label)}</text>`;
     bars += `<rect class="bar-hit" data-i="${i}" x="${ml + i * bw}" y="${mt}" width="${bw}" height="${ph}"/>`;
   });
   const side = `<text x="${ml + 4}" y="${mt - 8}" class="hside">▲ Production</text><text x="${ml + 4}" y="${mt + ph + 0}" class="hside" dy="-4">▼ Consommation</text>`;
   return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-label="Historique : production au-dessus de l'axe, consommation en dessous"><g class="axis">${g}${bars}<text x="${ml - 6}" y="8" text-anchor="end">kWh</text></g>${side}</svg>`;
 }
-function histSVG({ w, buckets, mode, hasBattery }) {
-  if (mode === 'both') return histMirrorSVG({ w, buckets, hasBattery });
+function histSVG({ w, buckets, mode, hasBattery, prev }) {
+  if (mode === 'both') return histMirrorSVG({ w, buckets, hasBattery, prev });
   const H = 236, ml = 40, mr = 6, mt = 20, mb = 24, pw = w - ml - mr, ph = H - mt - mb;
   const noB = ([k]) => hasBattery || (k !== 'bc' && k !== 'bd');
   const segs = HIST_MODES[mode].segs.filter(noB);
   const stacks = [segs.map(([k, , c]) => [k, c, 1])];
-  const tot = buckets.map((b) => Math.max(...stacks.map((st) => st.reduce((s, [k]) => s + Math.max(0, b[k] || 0), 0))));
-  const ax = niceAxis(Math.max(0.5, ...tot) * 1.05);
+  const sumOf = (b) => (b ? Math.max(...stacks.map((st) => st.reduce((s, [k]) => s + Math.max(0, b[k] || 0), 0))) : 0);
+  const tot = buckets.map(sumOf), ptot = (prev || []).map(sumOf);
+  const ax = niceAxis(Math.max(0.5, ...tot, ...ptot) * 1.05);
   const n = buckets.length, bw = pw / n, gap = Math.max(2, Math.min(10, bw * 0.28));
   const y = (v) => mt + ph - (v / ax.max) * ph;
   let g = '';
   for (let v = 0; v <= ax.max + 1e-9; v += ax.step) g += `<line class="gridl" x1="${ml}" x2="${w - mr}" y1="${y(v)}" y2="${y(v)}"/><text x="${ml - 6}" y="${y(v) + 4}" text-anchor="end">${fmtKWhShort(v)}</text>`;
-  const every = n > 24 ? 5 : n > 12 ? 3 : 1;
+  const every = Math.max(1, Math.ceil(n / Math.max(1, pw / 42)));
   let bars = '';
   buckets.forEach((b, i) => {
-    const bx = ml + i * bw + gap / 2, bwi = Math.max(1, bw - gap);
-    const sw = stacks.length > 1 ? Math.max(1, (bwi - 2) / 2) : bwi;
+    let bx = ml + i * bw + gap / 2, bwi = Math.max(1, bw - gap);
+    if (prev) {
+      // comparaison : période précédente en barre grisée à gauche, comme le tableau Énergie
+      const gw = Math.max(1, bwi * 0.4), v = ptot[i] || 0;
+      if (v > 0.0005) bars += `<path d="${topRound(bx, y(v), gw, y(0) - y(v), Math.min(3, gw / 2))}" fill="var(--text-2)" fill-opacity=".28"/>`;
+      bx += gw + 1; bwi = Math.max(1, bwi - gw - 1);
+    }
+    const sw = bwi;
     stacks.forEach((st, si) => {
       const sx = bx + si * (sw + 2);
       let acc = 0;
@@ -224,7 +272,7 @@ function histSVG({ w, buckets, mode, hasBattery }) {
         acc += v;
       });
     });
-    if (i % every === 0 || n <= 12) bars += `<text x="${bx + bwi / 2}" y="${H - 6}" text-anchor="middle">${esc(b.label)}</text>`;
+    if (i % every === 0) bars += `<text x="${ml + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(b.label)}</text>`;
     bars += `<rect class="bar-hit" data-i="${i}" x="${ml + i * bw}" y="${mt}" width="${bw}" height="${ph}"/>`;
   });
   return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-label="Historique d'énergie"><g class="axis">${g}${bars}<text x="${ml - 6}" y="6" text-anchor="end">kWh</text></g></svg>`;

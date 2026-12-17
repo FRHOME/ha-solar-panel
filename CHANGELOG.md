@@ -2,6 +2,18 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 3.0.0 — 2026-12-17
+
+**Navigation dans le temps identique au tableau Énergie de Home Assistant.** Retour arrière possible à tout moment : la branche `v2-stable` contient la v2.7.0.
+
+- **Bandeau de période en bas de page**, comme dans HA : calendrier + libellé (« jeu. 17 déc. », « 14 déc.–20 déc. », « décembre », « 2026 », année en sous-titre si besoin), puis **Maintenant**, **‹ ›** et **⋮**. Sur téléphone, « Maintenant » passe dans le menu ⋮, comme dans HA.
+- **Sélecteur** : les mêmes raccourcis, dans le même ordre (Aujourd'hui, Hier, Cette semaine, Ce mois-ci, Ce trimestre, Cette année, 7 / 30 / 365 derniers jours, 12 derniers mois) et un calendrier de plage libre (Annuler / Sélectionner).
+- **Mêmes règles que HA** (reprises de son code) : ‹ › décalent d'un mois entier pour une plage de mois, sinon du même nombre de jours ; « Maintenant » garde le type de période ; le dernier raccourci est mémorisé (préférence partagée avec le tableau Énergie), « Hier » rouvre sur « Aujourd'hui » ; regroupements par heure (≤ 2 jours), par jour (≤ 35 jours) ou par mois, et puissances par 5 min (≤ 8 jours), par heure (≤ 64 jours) ou par jour.
+- **Menu ⋮** : « Comparer les données » (période précédente en barres grisées dans l'historique, en pointillés dans la courbe, écarts en % dans les totaux) et « Télécharger les données » (CSV de la période).
+- **Cartes qui suivent la période** : tuiles de chiffres, courbe de puissance (un ou plusieurs jours, zoom conservé), historique, bilan, champ PV (rendement, pic, énergie de chaque string).
+- **Cartes toujours en direct** (flux, état et alertes, batterie, prévision, consommateurs, pilotage, capteurs) : badge « ● Direct » quand la période affichée ne contient pas l'instant présent.
+- Les navigations propres à la courbe (jour précédent / suivant, calendrier, Direct) et à l'historique (Jour / Semaine / Mois / Année, ‹ ›) sont retirées : tout passe par le bandeau.
+
 ## 2.7.0 — 2026-12-17
 
 - **Historique « Prod. et conso » repensé** (l'ancien « Les deux » était illisible) : la production est au-dessus de l'axe, la consommation en dessous, une seule colonne par période. Au-dessus : consommée sur place (orange) et injectée (orange clair). En dessous : couverte par le solaire (orange) et par le réseau (bleu). L'orange se retrouve de part et d'autre : c'est le solaire autoconsommé. La légende est en deux groupes et ne ressemble plus à des boutons.

@@ -112,20 +112,6 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       await page.waitForTimeout(200);
       v = await view();
       check(v.b - v.a < 500 && v.b - v.a > 200, `tactile : pincer zoome (${Math.round(v.b - v.a)} min visibles)`);
-      // autre jour puis retour en direct
-      await sp.locator('[data-act="day-nav"][data-d="-1"]').click();
-      await page.waitForTimeout(800);
-      const lbl = await sp.locator('[data-act="day-pick"]').textContent();
-      check(!/Aujourd/.test(lbl) && await sp.locator('#dayChart path').count() > 2, `courbe : jour précédent chargé (${lbl.trim()})`);
-      check(await sp.locator('[data-act="day-live"]:not(.on)').count() === 1, 'courbe : bouton Direct proposé sur un autre jour');
-      const loadedFull = await page.evaluate(() => document.querySelector('solar-panel')._day.S.len);
-      check(loadedFull === 288, `courbe : journée passée complète (${loadedFull} points)`);
-      await page.evaluate(() => { const i = document.querySelector('solar-panel').shadowRoot.querySelector('#dayDate'); i.value = '2026-01-15'; i.dispatchEvent(new Event('change', { bubbles: true })); });
-      await page.waitForTimeout(800);
-      check(/15 janvier/.test(await sp.locator('[data-act="day-pick"]').textContent()), 'courbe : date choisie au calendrier');
-      await sp.locator('[data-act="day-live"]').click(); await page.waitForTimeout(500);
-      v = await view();
-      check(/Aujourd/.test(await sp.locator('[data-act="day-pick"]').textContent()) && v.a === 0 && v.b === 1440 && await sp.locator('[data-act="day-live"].on').count() === 1, 'courbe : retour en direct sur la journée entière');
       // historique : production et consommation sur le même graphique
       check(await sp.locator('#cb-history [data-act="hm"][data-m="both"].on').count() === 1, 'historique : « Les deux » par défaut');
       {
@@ -133,19 +119,127 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
         check(/▲ Production/.test(ht) && /▼ Consommation/.test(ht) && /Injectée sur le réseau/.test(ht), 'historique : production au-dessus, consommation en dessous, légende en deux groupes');
         check(await sp.locator('#cb-history .hleg .tg').count() === 0, 'historique : la légende ne ressemble plus à des boutons');
       }
-      // jours suivants : prévision seule
-      await sp.locator('[data-act="day-nav"][data-d="1"]').click(); await page.waitForTimeout(500);
-      check(/Demain/.test(await sp.locator('[data-act="day-pick"]').textContent()) && /production prévue/.test(await sp.locator('#dayInfo').textContent()), 'courbe : jour suivant = prévision de demain');
-      check(await sp.locator('#dayChart path[stroke-dasharray="5 4"]').count() === 1, 'courbe : courbe de prévision tracée pour demain');
-      for (let k = 0; k < 10; k++) { const nb = sp.locator('[data-act="day-nav"][data-d="1"]'); if (await nb.isDisabled()) break; await nb.click(); await page.waitForTimeout(150); }
-      check(await sp.locator('[data-act="day-nav"][data-d="1"]').isDisabled(), 'courbe : « jour suivant » bloqué après le dernier jour de prévision');
-      await sp.locator('[data-act="day-live"]').click(); await page.waitForTimeout(400);
       {
         const names = await sp.locator('#cb-roof .str .h span').allTextContents();
         const order = names.map((t) => (t.match(/String (\d)/) || [])[1]).filter(Boolean);
         check(order.join(',') === [...order].sort().join(','), `champ PV : strings dans l’ordre (${order.join(', ')})`);
       }
       await page.screenshot({ path: path.join(OUT, 'demo-day-zoom.png') });
+    }
+    // ---------------- Bandeau de période (comme le tableau Énergie de HA) ----------------
+    {
+      const lbl = async () => (await sp.locator('#pbar .pb-t').textContent()).replace(/\s+/g, ' ').trim();
+      const P = () => page.evaluate(() => { const p = document.querySelector('solar-panel').period; return [p.start.toISOString(), p.end.toISOString()]; });
+      const preset = async (k) => { await sp.locator('[data-act="pb-open"]').click(); await page.waitForTimeout(150); await sp.locator(`[data-act="pb-preset"][data-k="${k}"]`).click(); await page.waitForTimeout(1300); };
+      const click = async (a) => { await sp.locator(`#pbar [data-act="${a}"]`).click(); await page.waitForTimeout(1300); };
+      const fmt = (d, o) => d.toLocaleDateString('fr-FR', o);
+      const now = new Date(), y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+      check(await sp.locator('#pbar .pb-in').count() === 1 && await sp.locator('#pbar [data-act="pb-now"]').count() === 1, 'bandeau : présent en bas avec « Maintenant »');
+      check(await lbl() === fmt(now, { weekday: 'short', day: 'numeric', month: 'short' }), `bandeau : aujourd’hui par défaut (${await lbl()})`);
+      const pos = await sp.locator('#pbar').evaluate((e) => getComputedStyle(e).position);
+      check(pos === 'sticky', 'bandeau : collé en bas de l’écran');
+      await sp.locator('[data-act="pb-open"]').click(); await page.waitForTimeout(150);
+      const pres = await sp.locator('.pb-pre').allTextContents();
+      check(pres.join('|') === "Aujourd'hui|Hier|Cette semaine|Ce mois-ci|Ce trimestre|Cette année|7 derniers jours|30 derniers jours|365 derniers jours|12 derniers mois", 'sélecteur : mêmes raccourcis que HA, dans le même ordre');
+      check(await sp.locator('.pb-grid .pb-wd').count() === 7 && await sp.locator('.pb-foot [data-act="pb-apply"]').count() === 1, 'sélecteur : calendrier + Annuler / Sélectionner');
+      await page.keyboard.press('Escape'); await page.waitForTimeout(150);
+      check(await sp.locator('.pb-pop').count() === 0, 'sélecteur : Échap ferme');
+      await preset('yesterday');
+      check(await lbl() === fmt(y, { weekday: 'short', day: 'numeric', month: 'short' }), `Hier : ${await lbl()}`);
+      check(await page.evaluate(() => localStorage.getItem('energy-default-period-_energy_energy')) === 'yesterday', 'raccourci mémorisé (clé partagée avec le tableau Énergie)');
+      check(await sp.locator('.root.past').count() === 1 && await sp.locator('#card-flow > .livebadge').isVisible(), 'période passée : badge « Direct » sur les cartes en direct');
+      check(!(await sp.locator('#card-kpis > .livebadge').count()), 'période passée : pas de badge sur les cartes de la période');
+      check(/Hier/.test(await sp.locator('#cb-kpis h2').textContent()), 'tuiles : titre « Hier »');
+      check(await page.evaluate(() => document.querySelector('solar-panel')._day?.S?.len) === 288, 'courbe : journée d’hier complète (288 points)');
+      check(await sp.locator('#histWrap .bar-hit').count() === 24, 'historique : 24 barres horaires pour un jour');
+      await click('pb-prev');
+      check(await lbl() === fmt(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2), { weekday: 'short', day: 'numeric', month: 'short' }), `‹ recule d’un jour (${await lbl()})`);
+      await click('pb-next'); await click('pb-next'); await click('pb-next');
+      check(/production prévue/.test(await sp.locator('#dayInfo').textContent()) && await sp.locator('#dayChart path[stroke-dasharray="5 4"]').count() === 1, 'demain : prévision seule dans la courbe');
+      check(/demain/i.test(await sp.locator('#cb-kpis h2').textContent()), 'tuiles : titre « Demain »');
+      await click('pb-now');
+      check(await lbl() === fmt(now, { weekday: 'short', day: 'numeric', month: 'short' }) && await sp.locator('.root.past').count() === 0, 'Maintenant : retour à aujourd’hui, badges retirés');
+      check(await page.evaluate(() => localStorage.getItem('energy-default-period-_energy_energy')) === 'today', 'Maintenant depuis « Hier » : le raccourci mémorisé repasse à « Aujourd’hui » (comme HA)');
+      await preset('this_week');
+      const ws = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7)), we = new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() + 6);
+      check(await lbl() === `${fmt(ws, { day: 'numeric', month: 'short' })}–${fmt(we, { day: 'numeric', month: 'short' })}`, `Cette semaine : ${await lbl()}`);
+      check(await page.evaluate(() => document.querySelector('solar-panel')._day?.total) === 7 * 1440, 'courbe : 7 jours continus');
+      check(await sp.locator('#histWrap .bar-hit').count() === 7, 'historique : 7 barres journalières');
+      check(/Lun \d+/.test(await sp.locator('#dayChart').textContent()), 'courbe : graduations par jour');
+      await click('pb-prev');
+      const pw = new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() - 7);
+      check(await lbl() === `${fmt(pw, { day: 'numeric', month: 'short' })}–${fmt(new Date(pw.getFullYear(), pw.getMonth(), pw.getDate() + 6), { day: 'numeric', month: 'short' })}`, `‹ sur une semaine : semaine précédente (${await lbl()})`);
+      await click('pb-now');
+      check(await lbl() === `${fmt(ws, { day: 'numeric', month: 'short' })}–${fmt(we, { day: 'numeric', month: 'short' })}`, 'Maintenant sur une semaine : semaine en cours');
+      // comparaison
+      await click('pb-menu');
+      check(/Comparer les données/.test(await sp.locator('.pb-menu').textContent()) && /Télécharger les données/.test(await sp.locator('.pb-menu').textContent()), 'menu ⋮ : Comparer / Télécharger');
+      await sp.locator('[data-act="pb-compare"]').click(); await page.waitForTimeout(1500);
+      check(/Période précédente/.test(await sp.locator('#cb-history').textContent()) && /comparés/.test(await sp.locator('#cb-history').textContent()), 'comparer : période précédente dans l’historique');
+      check(await sp.locator('#dayChart path[stroke-dasharray="1 3"]').count() === 1, 'comparer : production précédente dans la courbe');
+      await click('pb-menu'); await sp.locator('[data-act="pb-compare"]').click(); await page.waitForTimeout(800);
+      check(!/Période précédente/.test(await sp.locator('#cb-history').textContent()), 'comparer : désactivable');
+      // téléchargement
+      await click('pb-menu'); await sp.locator('[data-act="pb-csv"]').click(); await page.waitForTimeout(800);
+      const csv = await page.evaluate(() => document.querySelector('solar-panel')._lastCSV);
+      check(csv && /^periode,production_kwh,consommation_kwh/.test(csv.csv) && csv.csv.split('\n').length === 8, `télécharger : CSV de la période (${csv?.name})`);
+      // mois, année
+      await preset('this_month');
+      check(await lbl() === fmt(now, { month: 'long' }), `Ce mois-ci : ${await lbl()}`);
+      await click('pb-next');
+      const nm = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      check((await lbl()).startsWith(fmt(nm, { month: 'long' })) && (nm.getFullYear() === now.getFullYear() || (await lbl()).endsWith(`${nm.getFullYear()}`)), `› sur un mois : mois suivant, année en sous-titre si besoin (${await lbl()})`);
+      await click('pb-now');
+      await preset('this_year');
+      check(await lbl() === `${now.getFullYear()}` && await sp.locator('#histWrap .bar-hit').count() === 12, 'Cette année : 12 barres mensuelles');
+      check(await page.evaluate(() => document.querySelector('solar-panel')._day?.S?.res) === 'day', 'courbe annuelle : moyennes journalières');
+      await preset('now-30d');
+      check(await sp.locator('#histWrap .bar-hit').count() === 31, '30 derniers jours : 31 barres (comme HA)');
+      // plage libre au calendrier
+      await sp.locator('[data-act="pb-open"]').click(); await page.waitForTimeout(150);
+      await sp.locator('[data-act="pb-mtoday"]').click();
+      const d3 = `${now.getFullYear()}-${now.getMonth() + 1}-3`, d9 = `${now.getFullYear()}-${now.getMonth() + 1}-9`;
+      await sp.locator(`.pb-d[data-d="${d3}"]`).click(); await sp.locator(`.pb-d[data-d="${d9}"]`).click();
+      check(await sp.locator('.pb-d.in').count() === 7, 'calendrier : plage surlignée');
+      await sp.locator('[data-act="pb-apply"]').click(); await page.waitForTimeout(1300);
+      const m3 = new Date(now.getFullYear(), now.getMonth(), 3);
+      check(await lbl() === `${fmt(m3, { day: 'numeric', month: 'short' })}–${fmt(new Date(now.getFullYear(), now.getMonth(), 9), { day: 'numeric', month: 'short' })}`, `plage libre : ${await lbl()}`);
+      await click('pb-prev');
+      check(await lbl() === `${fmt(new Date(now.getFullYear(), now.getMonth(), -4), { day: 'numeric', month: 'short' })}–${fmt(new Date(now.getFullYear(), now.getMonth(), 2), { day: 'numeric', month: 'short' })}`, `‹ sur une plage libre : même durée avant (${await lbl()})`);
+      await click('pb-now');
+      check(await lbl() === `${fmt(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6), { day: 'numeric', month: 'short' })}–${fmt(now, { day: 'numeric', month: 'short' })}`, `Maintenant sur une plage libre : même durée jusqu’à aujourd’hui (${await lbl()})`);
+      await page.screenshot({ path: path.join(OUT, 'demo-periode.png') });
+      await preset('today');
+    }
+    // Calculs de période : comparaison directe avec la logique de HA
+    {
+      const r = await page.evaluate(async () => {
+        const m = await import('/dist/solar-panel.js');
+        const D = (y, mo, d, h = 0, mi = 0, s = 0, ms = 0) => new Date(y, mo - 1, d, h, mi, s, ms);
+        const P = (a, b) => ({ start: a, end: b });
+        const iso = (x) => `${x.start.getFullYear()}-${x.start.getMonth() + 1}-${x.start.getDate()}/${x.end.getFullYear()}-${x.end.getMonth() + 1}-${x.end.getDate()} ${x.end.getHours()}:${x.end.getMinutes()}`;
+        const now = D(2026, 12, 17, 13);
+        return {
+          q: iso(m.presetRange('this_quarter', now)), y12: iso(m.presetRange('now-12m', now)), d7: iso(m.presetRange('now-7d', now)),
+          shM: iso(m.shiftRange(P(D(2026, 2, 1), D(2026, 2, 28, 23, 59, 59, 999)), true)),
+          shQ: iso(m.shiftRange(P(D(2026, 10, 1), D(2026, 12, 31, 23, 59, 59, 999)), false)),
+          nowQ: iso(m.nowRange(P(D(2025, 4, 1), D(2025, 6, 30, 23, 59, 59, 999)), now)),
+          kinds: [m.simpleRange(m.presetRange('this_quarter', now)), m.simpleRange(m.presetRange('now-12m', now)), m.simpleRange(m.presetRange('now-7d', now))].join(','),
+          cmpM: iso(m.compareRange(P(D(2026, 3, 1), D(2026, 3, 31, 23, 59, 59, 999)))),
+          grains: [m.energyGrain(m.presetRange('today', now)), m.energyGrain(m.presetRange('this_week', now)), m.energyGrain(m.presetRange('now-365d', now)), m.powerGrain(m.presetRange('this_month', now))].join(','),
+          lbl: [m.periodLabel(m.presetRange('this_quarter', now), now).title, m.periodLabel(P(D(2025, 12, 29), D(2026, 1, 4, 23, 59, 59, 999)), now).sub].join('|'),
+        };
+      });
+      check(r.q === '2026-10-1/2026-12-31 23:59', `Ce trimestre : ${r.q}`);
+      check(r.y12 === '2026-1-1/2026-12-31 23:59', `12 derniers mois : ${r.y12}`);
+      check(r.d7 === '2026-12-10/2026-12-17 23:59', `7 derniers jours (8 jours civils comme HA) : ${r.d7}`);
+      check(r.shM === '2026-3-1/2026-3-31 23:59', `› sur février : mars entier (${r.shM})`);
+      check(r.shQ === '2026-7-1/2026-9-30 23:59', `‹ sur un trimestre (${r.shQ})`);
+      check(r.nowQ === '2026-10-1/2026-12-31 23:59', `Maintenant sur un trimestre (${r.nowQ})`);
+      check(r.kinds === 'quarter,year,other', `nature des plages, « 12 derniers mois » en décembre = l’année (${r.kinds})`);
+      check(r.cmpM === '2026-2-1/2026-2-28 23:59', `comparer mars → février entier (${r.cmpM})`);
+      check(r.grains === 'hour,day,month,hour', `regroupements HA (${r.grains})`);
+      check(r.lbl === 'oct.–déc.|2025–2026', `libellés (${r.lbl})`);
     }
     const strRows = await sp.locator('#cb-roof .str').count();
     check(strRows === 2, `démo : champ PV avec 2 strings affichés sur 3 MPPT (${strRows})`);
@@ -184,11 +278,14 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     await page.waitForTimeout(1500);
     check(await sp.locator('#card-battery').evaluate((e) => e.style.display !== 'none'), 'démo avec batterie : carte batterie visible');
     check(await sp.locator('#n-batt').count() === 1, 'démo avec batterie : nœud batterie dans le flux');
-    for (const p of ['day', 'week', 'month', 'year']) {
-      await sp.locator(`button[data-act="hp"][data-p="${p}"]`).click();
-      await page.waitForTimeout(700);
-      check(await sp.locator('#histWrap svg path, #histWrap svg rect').count() > 2, `historique « ${p} » rendu`);
+    for (const p of ['today', 'this_week', 'this_month', 'this_year']) {
+      await sp.locator('[data-act="pb-open"]').click(); await page.waitForTimeout(150);
+      await sp.locator(`[data-act="pb-preset"][data-k="${p}"]`).click();
+      await page.waitForTimeout(1200);
+      check(await sp.locator('#histWrap svg path, #histWrap svg rect').count() > 2, `historique « ${p} » rendu (avec batterie)`);
     }
+    await sp.locator('[data-act="pb-open"]').click(); await page.waitForTimeout(150);
+    await sp.locator('[data-act="pb-preset"][data-k="today"]').click(); await page.waitForTimeout(800);
     await sp.locator('button[data-act="ctab"][data-t="tou"]').click();
     await page.waitForTimeout(300);
     check(await sp.locator('.tou-tl div').count() >= 6, 'pilotage : frise des 6 plages horaires');
@@ -287,8 +384,18 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     const errs = watch(page);
     await page.goto(`${base}/tests/pages/demo.html`);
     await page.waitForTimeout(2500);
+    const sp = page.locator('solar-panel');
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     check(!overflow, 'mobile : pas de débordement horizontal');
+    check(await sp.locator('#pbar [data-act="pb-now"]').count() === 0, 'mobile : « Maintenant » passe dans le menu ⋮ (comme HA)');
+    await sp.locator('#pbar [data-act="pb-menu"]').click(); await page.waitForTimeout(200);
+    check(await sp.locator('.pb-menu [data-act="pb-now"]').count() === 1, 'mobile : « Maintenant » dans le menu');
+    await sp.locator('.pb-menu [data-act="pb-now"]').click(); await page.waitForTimeout(300);
+    await sp.locator('#pbar [data-act="pb-open"]').click(); await page.waitForTimeout(200);
+    const pop = await sp.locator('.pb-pop').boundingBox();
+    check(pop && pop.x >= 0 && pop.x + pop.width <= 421, `mobile : sélecteur dans l’écran (${pop && Math.round(pop.x)}–${pop && Math.round(pop.x + pop.width)})`);
+    await page.screenshot({ path: path.join(OUT, 'demo-mobile-periode.png') });
+    await page.keyboard.press('Escape');
     await page.screenshot({ path: path.join(OUT, 'demo-mobile.png'), fullPage: true });
     check(errs.length === 0, 'mobile : aucune erreur JS');
     await page.close();

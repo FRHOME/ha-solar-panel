@@ -22,9 +22,12 @@ L'interface est en **français**. Les commits, le CHANGELOG et les PR sont aussi
   - `00-utils` : formatage, dates, lecture d'entités (`entity_id|attribut`)
   - `10-catalog` : catalogue capteurs/commandes Deye (suffixes ha-solarman), config par défaut, `normalizeConfig`, auto-détection
   - `20-store` : stockage de la config (`frontend/*_system_data`, sinon `*_user_data`)
+  - `25-period` : période affichée, reprise **à l'identique** du sélecteur du tableau Énergie de HA (raccourcis, ‹ ›, Maintenant, comparaison, regroupements). Toute évolution doit rester alignée sur `hui-energy-period-selector.ts`, `calc_date_range.ts`, `calc_date.ts` et `energy.ts` du frontend HA.
   - `30-model` : instantané, historique, statistiques recorder, préférences Énergie, prévision, alertes
   - `40-demo` : `DemoHass`, un faux hass complet (états, services, WS)
-  - `50-styles`, `60-charts`, `70-panel` (cartes + pilotage), `80-settings` (popup), `90-define`
+  - `50-styles`, `60-charts`, `70-panel` (cartes + pilotage), `75-periodbar` (bandeau de période en bas, sélecteur, menu ⋮), `80-settings` (popup), `90-define`
+- Cartes « période » (tuiles, courbe, historique, bilan, champ PV) et cartes « en direct » (`LIVE_CARDS`, badge « ● Direct ») : ne pas mélanger les deux sans badge.
+- Point de retour : la branche `v2-stable` (v2.7.0) ne doit pas être supprimée.
 - `tests/run.cjs` : tests Playwright (démo, faux HA avec préfixe `deye_`, mobile). Captures dans `tests/out/`.
 - `npm run bump -- x.y.z` : met la version à jour dans `package.json` et `src/00-utils.js`, puis reconstruit.
 

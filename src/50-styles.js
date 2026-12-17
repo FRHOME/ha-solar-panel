@@ -308,4 +308,63 @@ textarea.json { width:100%; height:260px; font-family: ui-monospace, SFMono-Regu
 .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--surface-3); color:var(--text); border:1px solid var(--border); padding:10px 16px; border-radius:12px; box-shadow:var(--shadow); font-size:13px; z-index:200; max-width:90vw; }
 .toast.err { border-color:var(--crit); }
 footer { text-align:center; color:var(--muted); font-size:11px; padding:0 0 24px; }
+/* ------- Bandeau de période (comme le tableau Énergie de HA) ------- */
+.pbar { position:sticky; bottom:0; z-index:25; display:flex; justify-content:center; padding:8px 12px calc(10px + env(safe-area-inset-bottom)); pointer-events:none; }
+.pb-in { pointer-events:auto; position:relative; width:min(100%, 600px); display:flex; align-items:center; gap:2px; background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:4px 6px 4px 4px; box-shadow:0 6px 24px rgba(0,0,0,.28); }
+.root[data-theme="light"] .pb-in { box-shadow:0 6px 24px rgba(0,0,0,.12); }
+.pb-date { flex:1; min-width:0; display:flex; align-items:center; gap:12px; background:none; border:0; border-radius:10px; padding:6px 10px; cursor:pointer; text-align:left; }
+@media (hover:hover) { .pb-date:hover { background:var(--surface-2); } }
+.pb-cal { color:var(--text-2); display:flex; }
+.pb-t { display:flex; flex-direction:column; min-width:0; }
+.pb-t b { font-size:16px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pb-t small { font-size:12px; color:var(--muted); }
+.pb-spin { width:16px; height:16px; border:2px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:pbspin .8s linear infinite; flex:none; }
+@keyframes pbspin { to { transform:rotate(360deg); } }
+.pb-acts { display:flex; align-items:center; gap:2px; flex:none; }
+.pb-now { border:0; border-radius:999px; padding:6px 12px; font-size:13px; font-weight:600; cursor:pointer; background:color-mix(in srgb, var(--accent) 18%, transparent); color:var(--accent); margin-right:4px; }
+.pb-now:hover { background:color-mix(in srgb, var(--accent) 28%, transparent); }
+.pb-ib { width:40px; height:40px; border:0; border-radius:50%; background:none; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; color:var(--text-2); }
+.pb-ib:hover { background:var(--surface-2); color:var(--text); }
+.pb-ib:focus-visible, .pb-date:focus-visible, .pb-now:focus-visible, .pb-d:focus-visible, .pb-pre:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.pb-backdrop { position:fixed; inset:0; background:transparent; pointer-events:auto; z-index:-1; }
+.pb-backdrop.dim { background:rgba(0,0,0,.32); }
+.pb-menu { position:absolute; right:0; bottom:calc(100% + 8px); min-width:240px; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:6px; box-shadow:var(--shadow); display:flex; flex-direction:column; z-index:2; }
+.pb-menu button { display:flex; align-items:center; gap:12px; border:0; background:none; text-align:left; padding:10px 12px; border-radius:8px; cursor:pointer; font-size:14px; }
+.pb-menu button:hover { background:var(--surface-2); }
+.pb-menu svg { color:var(--text-2); }
+.pb-pop { position:absolute; left:0; bottom:calc(100% + 8px); background:var(--surface); border:1px solid var(--border); border-radius:18px; box-shadow:var(--shadow); z-index:2; overflow:hidden; width:min(470px, calc(100vw - 24px)); }
+.pb-body { display:flex; }
+.pb-presets { display:flex; flex-direction:column; border-right:1px solid var(--border); padding:8px 0; width:162px; flex:none; }
+.pb-pre { border:0; background:none; text-align:left; padding:11px 14px; font-size:13.5px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pb-pre:hover { background:var(--surface-2); }
+.pb-calbox { flex:1; padding:10px 12px 6px; min-width:0; }
+.pb-calh { display:flex; align-items:center; gap:2px; margin-bottom:6px; }
+.pb-calh b { flex:1; text-align:center; font-size:14px; font-weight:650; }
+.pb-calh .pb-ib { width:34px; height:34px; }
+.pb-grid { display:grid; grid-template-columns:repeat(7, 1fr); row-gap:4px; }
+.pb-wd { text-align:center; font-size:11.5px; color:var(--muted); font-weight:600; padding:6px 0; }
+.pb-d { border:0; background:none; padding:0; height:36px; cursor:pointer; display:flex; align-items:center; justify-content:center; font-size:13.5px; position:relative; }
+.pb-d span { width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; position:relative; z-index:1; }
+.pb-d:hover span { background:var(--surface-2); }
+.pb-d.out { color:var(--muted); opacity:.55; }
+.pb-d.today span { box-shadow:inset 0 0 0 1px var(--text-2); }
+.pb-d.in { background:color-mix(in srgb, var(--accent) 18%, transparent); }
+.pb-d.s { border-radius:18px 0 0 18px; } .pb-d.e { border-radius:0 18px 18px 0; } .pb-d.s.e { border-radius:18px; }
+.pb-d.s span, .pb-d.e span { background:var(--accent); color:#fff; box-shadow:none; }
+.pb-foot { display:flex; justify-content:flex-end; gap:8px; padding:10px 12px; border-top:1px solid var(--border); }
+.pb-txt { border:0; background:none; color:var(--accent); font-weight:600; padding:9px 14px; border-radius:999px; cursor:pointer; }
+.pb-txt:hover { background:color-mix(in srgb, var(--accent) 12%, transparent); }
+.pb-ok { border:0; background:var(--accent); color:#fff; font-weight:600; padding:9px 18px; border-radius:999px; cursor:pointer; }
+.pb-ok[disabled] { opacity:.5; cursor:default; }
+.pb-pop.narrow { width:calc(100vw - 24px); max-width:470px; }
+.pb-pop.narrow .pb-body { flex-direction:column; }
+.pb-pop.narrow .pb-presets { flex-direction:row; width:auto; overflow-x:auto; border-right:0; border-bottom:1px solid var(--border); padding:8px; gap:6px; scrollbar-width:none; }
+.pb-pop.narrow .pb-pre { border:1px solid var(--border); border-radius:999px; padding:7px 12px; flex:none; }
+/* Cartes « en direct » quand on consulte une autre période */
+.livebadge { display:none; }
+.root.past .card[data-live] > .livebadge { display:inline-flex; position:absolute; top:-10px; right:16px; z-index:1; }
+.root.past .livebadge, .livebadge.inl { align-items:center; gap:4px; font-size:11px; font-weight:650; letter-spacing:.02em; padding:2px 9px; border-radius:999px; color:var(--crit); background:var(--surface); border:1px solid color-mix(in srgb, var(--crit) 45%, var(--border)); }
+.livebadge.inl { display:inline-flex; }
+.tg i.dot3 { background:repeating-linear-gradient(90deg,var(--text-2) 0 2px,transparent 2px 5px); }
+b.strE { color:var(--solar); font-weight:650; }
 `;

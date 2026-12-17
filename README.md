@@ -61,6 +61,7 @@ Copier `dist/solar-panel.js` dans `/config/www/solar-panel/` et utiliser `module
 |---|---|
 | Flux en temps réel | Solaire, réseau, maison, batterie, port GEN et consommateurs suivis. La vitesse d'animation suit la puissance, avec une alerte « réseau coupé ». |
 | Aujourd'hui | Production comparée à la prévision et à ce qu'il reste, conso, autoconsommation, autoproduction, réseau, gain en € |
+| Bandeau de période | En bas de page, identique au tableau Énergie de HA : raccourcis, calendrier, ‹ ›, Maintenant, comparer, télécharger. Les cartes de chiffres, la courbe, l’historique et le bilan suivent la période ; les cartes en direct portent un badge « Direct ». |
 | Courbe du jour | Production, prévision, conso, soutirage, injection. Zoom et déplacement (souris, trackpad, pincement, clavier, vue d’ensemble), autres jours au calendrier, bouton Direct. Courbe SoC séparée, infobulle, tableau horaire. |
 | Champ PV | Toiture dessinée (rangées × colonnes, paysage ou portrait) avec la puissance par panneau. Pour chaque MPPT : V, A, % de la crête. Rendement en kWh/kWc et pic du jour. |
 | Batterie | SoC, charge et décharge, autonomie estimée, V, A, température, BMS, cycles, rendement. **Masquée s'il n'y a pas de batterie.** |
