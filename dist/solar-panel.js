@@ -2716,7 +2716,8 @@ class SolarPanel extends HTMLElement {
       const state = s.state || (this._demo ? 'Normal' : null);
       const bad = s.alerts.some((a) => a.level === 'crit');
       st.className = 'chip ' + (bad ? 'crit' : this._demo ? 'warn' : '');
-      st.lastElementChild.textContent = `${this._demo ? 'Démo · ' : ''}Onduleur ${state ? state.toLowerCase() : 'non configuré'}`;
+      st.lastElementChild.textContent = `${this._demo ? 'Démo · ' : ''}Onduleur ${state ? state.toLowerCase() : this.model.ref('device_state') || this.model.ref('pv_power') ? 'injoignable' : 'non configuré'}`;
+      if (!state && !this._demo && (this.model.ref('device_state') || this.model.ref('pv_power'))) st.className = 'chip crit';
     }
     const al = this.$('#chip-alerts');
     if (al) {
@@ -2788,11 +2789,11 @@ class SolarPanel extends HTMLElement {
     };
     const I = this.cfg.install;
     set('v-pv', fmtW(s.pv));
-    set('s-pv', ok(s.pv) ? `${nf0.format((s.pv / (s.kwc * 1000 || 1)) * 100)} % de ${nf1.format(s.kwc)} kWc${ok(s.fc.now) && !this._root.classList.contains('compact') ? ` · prévu ${fmtW(s.fc.now)}` : ''}` : 'non configuré');
+    set('s-pv', ok(s.pv) ? `${nf0.format((s.pv / (s.kwc * 1000 || 1)) * 100)} % de ${nf1.format(s.kwc)} kWc${ok(s.fc.now) && !this._root.classList.contains('compact') ? ` · prévu ${fmtW(s.fc.now)}` : ''}` : this.model.ref('pv_power') ? 'indisponible' : 'non configuré');
     flow('pv', s.pv);
     const gImp = (s.grid || 0) > 0;
     set('v-grid', s.gridConnected === false ? 'Coupé' : ok(s.grid) ? fmtW(Math.abs(s.grid)) : '—');
-    set('s-grid', s.gridConnected === false ? 'Fonctionnement en secours' : !ok(s.grid) ? 'non configuré' : Math.abs(s.grid) < 15 ? 'Aucun échange' : gImp ? 'Soutirage' : 'Injection');
+    set('s-grid', s.gridConnected === false ? 'Fonctionnement en secours' : !ok(s.grid) ? (this.model.ref(this.model.gridKey()) ? 'indisponible' : 'non configuré') : Math.abs(s.grid) < 15 ? 'Aucun échange' : gImp ? 'Soutirage' : 'Injection');
     this.$('#n-grid')?.classList.toggle('alert', s.gridConnected === false);
     flow('grid', s.grid, !gImp);
     set('v-home', fmtW(s.load));
