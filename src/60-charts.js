@@ -89,15 +89,16 @@ function dayChartSVG({ w, S, fc, minute, tg, sun, a = 0, b = 1440, sel }) {
 }
 /* Vue d'ensemble de la journée avec la fenêtre visible (glisser pour se déplacer). */
 const NAV_H = 38;
-function navSVG({ w, S, a, b, minute }) {
+function navSVG({ w, S, a, b, minute, fc = [] }) {
   const ml = DAY_GEO.ml, mr = DAY_GEO.mr, pw = w - ml - mr, H = NAV_H, mt = 3, ph = H - 6;
-  const mx = Math.max(400, ...(S.pv || []).filter(ok), ...(S.load || []).filter(ok));
+  const mx = Math.max(400, ...(S.pv || []).filter(ok), ...(S.load || []).filter(ok), ...fc.map((p) => p.w));
   const x = (m) => ml + (m / 1440) * pw, y = (v) => mt + ph - (Math.max(0, v) / mx) * ph;
   const xa = x(a), xb = x(b), full = a <= 0 && b >= 1440;
   return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-hidden="true">
     <rect x="${ml}" y="${mt}" width="${pw}" height="${ph}" rx="6" fill="var(--surface-2)"/>
     <path d="${areaOf(S.pv, x, y)}" fill="var(--solar-soft)"/><path d="${pathOf(S.pv, x, y)}" fill="none" stroke="var(--solar)" stroke-width="1.2"/>
     <path d="${pathOf(S.load, x, y)}" fill="none" stroke="var(--home)" stroke-width="1" opacity=".8"/>
+    ${fc.length ? `<path d="M${fc.map((p) => `${x(p.m).toFixed(1)},${y(p.w).toFixed(1)}`).join('L')}" fill="none" stroke="var(--solar)" stroke-width="1" stroke-dasharray="3 3"/>` : ''}
     ${ok(minute) ? `<line x1="${x(minute)}" x2="${x(minute)}" y1="${mt}" y2="${mt + ph}" stroke="var(--crit)" stroke-width="1.2"/>` : ''}
     ${full ? '' : `<rect x="${ml}" y="${mt}" width="${Math.max(0, xa - ml)}" height="${ph}" fill="var(--surface)" opacity=".72"/><rect x="${xb}" y="${mt}" width="${Math.max(0, ml + pw - xb)}" height="${ph}" fill="var(--surface)" opacity=".72"/>`}
     <rect data-nav="move" x="${xa}" y="${mt}" width="${Math.max(2, xb - xa)}" height="${ph}" rx="5" fill="${full ? 'transparent' : 'var(--text)'}" fill-opacity="${full ? 0 : 0.05}" stroke="var(--text-2)" stroke-width="1.4"/>
@@ -140,21 +141,63 @@ function forecastBarsSVG({ w, days }) {
   return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-label="Prévision de production"><line class="gridl" x1="${ml}" x2="${w - mr}" y1="${mt + ph}" y2="${mt + ph}"/>${bars}</svg>`;
 }
 const HIST_MODES = {
-  both: { label: 'Les deux', segs: [['direct', 'Solaire autoconsommé', 'var(--solar)'], ['exp', 'Injecté', 'var(--solar)', 0.4], ['bc', 'Vers la batterie', 'var(--battery)'], ['bd', 'Depuis la batterie', 'var(--battery)'], ['imp', 'Réseau', 'var(--gridc)']] },
+  both: { label: 'Prod. et conso', segs: [] },
   prod: { label: 'Production', segs: [['direct', 'Consommée sur place', 'var(--home)'], ['bc', 'Vers la batterie', 'var(--battery)'], ['exp', 'Injectée', 'var(--gridc)']] },
   cons: { label: 'Consommation', segs: [['direct', 'Solaire direct', 'var(--solar)'], ['bd', 'Batterie', 'var(--battery)'], ['imp', 'Réseau', 'var(--gridc)']] },
 };
-/* Mode « Les deux » : pour chaque période, barre Production (gauche) et barre Consommation (droite).
-   La base commune (solaire autoconsommé) a la même hauteur dans les deux barres. */
-const HIST_BOTH = {
-  prod: [['direct', 'var(--solar)', 1], ['bc', 'var(--battery)', 1], ['exp', 'var(--solar)', 0.4]],
-  cons: [['direct', 'var(--solar)', 1], ['bd', 'var(--battery)', 1], ['imp', 'var(--gridc)', 1]],
+/* Mode « Prod. et conso » : production au-dessus de l'axe, consommation en dessous (en miroir).
+   Ce qui est produit et consommé sur place apparaît dans la même couleur des deux côtés. */
+const HIST_UP = [['direct', 'Consommée sur place', 'var(--solar)', 1], ['bc', 'Stockée en batterie', 'var(--battery)', 1], ['exp', 'Injectée sur le réseau', 'var(--solar)', 0.4]];
+const HIST_DOWN = [['direct', 'Solaire', 'var(--solar)', 1], ['bd', 'Batterie', 'var(--battery)', 1], ['imp', 'Réseau', 'var(--gridc)', 1]];
+const botRound = (x, y, w, h, r = 4) => {
+  if (h <= 0) return '';
+  const rr = Math.min(r, h, w / 2);
+  return `M${x},${y}H${x + w}V${y + h - rr}Q${x + w},${y + h} ${x + w - rr},${y + h}H${x + rr}Q${x},${y + h} ${x},${y + h - rr}Z`;
 };
+function histMirrorSVG({ w, buckets, hasBattery }) {
+  const H = 300, ml = 40, mr = 6, mt = 22, mb = 24, pw = w - ml - mr, ph = H - mt - mb;
+  const noB = ([k]) => hasBattery || (k !== 'bc' && k !== 'bd');
+  const up = HIST_UP.filter(noB), dn = HIST_DOWN.filter(noB);
+  const tot = (b, st) => st.reduce((s, [k]) => s + Math.max(0, b[k] || 0), 0);
+  const maxU = Math.max(0.2, ...buckets.map((b) => tot(b, up))), maxD = Math.max(0.2, ...buckets.map((b) => tot(b, dn)));
+  const ax = niceAxis(Math.max(maxU, maxD) * 1.05);
+  // l'axe zéro est placé selon les maxima de chaque côté (avec un minimum de 25 % pour chaque moitié)
+  const nu = Math.max(1, Math.ceil((maxU * 1.05) / ax.step)), nd = Math.max(1, Math.ceil((maxD * 1.05) / ax.step));
+  const fr = clamp(nu / (nu + nd), 0.25, 0.75), y0 = mt + ph * fr, su = (ph * fr) / (nu * ax.step), sd = (ph * (1 - fr)) / (nd * ax.step);
+  let g = '';
+  for (let k = 1; k <= nu; k++) { const yy = y0 - k * ax.step * su; g += `<line class="gridl" x1="${ml}" x2="${w - mr}" y1="${yy}" y2="${yy}"/><text x="${ml - 6}" y="${yy + 4}" text-anchor="end">${fmtKWhShort(k * ax.step)}</text>`; }
+  for (let k = 1; k <= nd; k++) { const yy = y0 + k * ax.step * sd; g += `<line class="gridl" x1="${ml}" x2="${w - mr}" y1="${yy}" y2="${yy}"/><text x="${ml - 6}" y="${yy + 4}" text-anchor="end">${fmtKWhShort(k * ax.step)}</text>`; }
+  g += `<line x1="${ml}" x2="${w - mr}" y1="${y0}" y2="${y0}" stroke="var(--text-2)" stroke-width="1"/><text x="${ml - 6}" y="${y0 + 4}" text-anchor="end">0</text>`;
+  const n = buckets.length, bw = pw / n, gap = Math.max(2, Math.min(12, bw * 0.3));
+  const every = n > 24 ? 5 : n > 12 ? 3 : 1;
+  let bars = '';
+  buckets.forEach((b, i) => {
+    const bx = ml + i * bw + gap / 2, bwi = Math.max(1, bw - gap), r = Math.min(4, bwi / 2);
+    for (const [st, dir] of [[up, -1], [dn, 1]]) {
+      const vis = st.filter(([k]) => (b[k] || 0) > 0.0005);
+      let acc = 0;
+      vis.forEach(([k, , col, op], j) => {
+        const v = Math.max(0, b[k]), sc = dir < 0 ? su : sd;
+        const a0 = acc * sc + (j > 0 ? 1 : 0), h = v * sc - (j > 0 ? 1 : 0);
+        acc += v;
+        if (h < 0.5) return;
+        const last = j === vis.length - 1, fo = op < 1 ? ` fill-opacity="${op}"` : '';
+        const yy = dir < 0 ? y0 - a0 - h : y0 + a0;
+        bars += last ? `<path d="${dir < 0 ? topRound(bx, yy, bwi, h, r) : botRound(bx, yy, bwi, h, r)}" fill="${col}"${fo}/>` : `<rect x="${bx}" y="${yy}" width="${bwi}" height="${h}" fill="${col}"${fo}/>`;
+      });
+    }
+    if (i % every === 0 || n <= 12) bars += `<text x="${bx + bwi / 2}" y="${H - 6}" text-anchor="middle">${esc(b.label)}</text>`;
+    bars += `<rect class="bar-hit" data-i="${i}" x="${ml + i * bw}" y="${mt}" width="${bw}" height="${ph}"/>`;
+  });
+  const side = `<text x="${ml + 4}" y="${mt - 8}" class="hside">▲ Production</text><text x="${ml + 4}" y="${mt + ph + 0}" class="hside" dy="-4">▼ Consommation</text>`;
+  return `<svg viewBox="0 0 ${w} ${H}" height="${H}" aria-label="Historique : production au-dessus de l'axe, consommation en dessous"><g class="axis">${g}${bars}<text x="${ml - 6}" y="8" text-anchor="end">kWh</text></g>${side}</svg>`;
+}
 function histSVG({ w, buckets, mode, hasBattery }) {
+  if (mode === 'both') return histMirrorSVG({ w, buckets, hasBattery });
   const H = 236, ml = 40, mr = 6, mt = 20, mb = 24, pw = w - ml - mr, ph = H - mt - mb;
   const noB = ([k]) => hasBattery || (k !== 'bc' && k !== 'bd');
   const segs = HIST_MODES[mode].segs.filter(noB);
-  const stacks = mode === 'both' ? [HIST_BOTH.prod.filter(noB), HIST_BOTH.cons.filter(noB)] : [segs.map(([k, , c]) => [k, c, 1])];
+  const stacks = [segs.map(([k, , c]) => [k, c, 1])];
   const tot = buckets.map((b) => Math.max(...stacks.map((st) => st.reduce((s, [k]) => s + Math.max(0, b[k] || 0), 0))));
   const ax = niceAxis(Math.max(0.5, ...tot) * 1.05);
   const n = buckets.length, bw = pw / n, gap = Math.max(2, Math.min(10, bw * 0.28));

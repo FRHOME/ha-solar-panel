@@ -110,6 +110,11 @@ details.data { margin-top:10px; font-size:12px; color:var(--text-2); }
 details.data summary { cursor:pointer; color:var(--muted); padding:4px 0; }
 details.data tr.total td { font-weight:650; color:var(--text); border-top:1px solid var(--border); }
 .tscroll { overflow-x:auto; }
+.hleg { display:flex; flex-wrap:wrap; gap:6px 22px; margin:4px 0 8px; font-size:12px; color:var(--text-2); }
+.hleg .grp { display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px 12px; }
+.hleg b { color:var(--text); font-weight:600; }
+.hleg span > i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+.hside { font-size:11px; font-weight:600; fill:var(--text-2); letter-spacing:.02em; }
 .daynav { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .datepick { position:relative; display:inline-flex; }
 .datepick input { position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none; border:0; padding:0; }

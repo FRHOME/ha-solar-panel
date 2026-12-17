@@ -2,6 +2,12 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 2.7.0 — 2026-12-17
+
+- **Historique « Prod. et conso » repensé** (l'ancien « Les deux » était illisible) : la production est au-dessus de l'axe, la consommation en dessous, une seule colonne par période. Au-dessus : consommée sur place (orange) et injectée (orange clair). En dessous : couverte par le solaire (orange) et par le réseau (bleu). L'orange se retrouve de part et d'autre : c'est le solaire autoconsommé. La légende est en deux groupes et ne ressemble plus à des boutons.
+- **Courbe du jour : jours suivants** : « › » avance au-delà d'aujourd'hui tant que la prévision couvre le jour (Solcast : environ 7 jours). La courbe prévue, le total prévu, le pic prévu et le tableau horaire s'affichent ; le calendrier va jusqu'au dernier jour prévu. Pour aujourd'hui et les jours passés, le résumé indique aussi la production prévue sur la plage affichée.
+- **Champ PV** : les strings sont listés dans l'ordre de leur numéro (String 1 puis String 2), et non plus dans l'ordre des MPPT.
+
 ## 2.6.0 — 2026-12-16
 
 - **Flux en temps réel façon topologie UniFi** : les points grossissent (3,5 → 10,5) et accélèrent (×14) avec la puissance qui transite, et rétrécissent / ralentissent quand elle baisse.

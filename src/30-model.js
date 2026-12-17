@@ -384,7 +384,13 @@ class Model {
   /* Courbe de prévision (W au milieu de chaque pas) pour une journée donnée. */
   fcCurve(date) {
     const k = dayKey(date);
-    return (this.fcHours || []).filter((x) => dayKey(x.t) === k).map((x) => ({ m: minuteOfDay(x.t) + (x.dur * 60) / 2, w: x.wh / x.dur }));
+    return (this.fcHours || []).filter((x) => dayKey(x.t) === k).map((x) => ({ m: minuteOfDay(x.t) + (x.dur * 60) / 2, w: x.wh / x.dur, wh: x.wh }));
+  }
+  /* Dernier jour couvert par la prévision (pour naviguer vers les jours suivants). */
+  fcLastDay() {
+    const L = this.fcHours || [];
+    if (!L.length) return null;
+    return startOfDay(L.reduce((m, x) => (x.t > m ? x.t : m), L[0].t));
   }
 
   async loadForecast() {

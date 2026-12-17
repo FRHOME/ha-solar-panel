@@ -364,25 +364,29 @@ class SolarPanel extends HTMLElement {
     const live = !this.ui.dayDate;
     const date = live ? startOfDay(this.model.now()) : this.ui.dayDate;
     const k = dayKey(date);
-    const D = live ? null : (this._dayData?.key === k ? this._dayData : null);
-    const S0 = live ? this.model.series : D?.S;
-    if (!live && !D) this._loadDay(date);
+    const today0 = startOfDay(this.model.now());
+    const future = !live && date > today0;
+    const D = live || future ? null : (this._dayData?.key === k ? this._dayData : null);
+    const S0 = live ? this.model.series : future ? { pv: [], load: [], grid: [], batt: [], soc: [], strings: [], len: 0, res: 'fc' } : D?.S;
+    if (!live && !future && !D) this._loadDay(date);
     const minute = live ? (this._demo ? this.ui.demoMinute : minuteOfDay(new Date())) : null;
     const w = Math.max(320, (el.clientWidth || 700));
-    const tg = this.ui.series;
-    const fc = live ? s.fc.curve : this.model.fcCurve(date);
-    const sig = `${k}|${live}|${w}|${S0 ? S0.len : -1}|${D?.err || ''}|${live ? Math.floor(minute / 5) : ''}|${JSON.stringify(tg)}|${fc.length}|${s.hasBattery}|${this._root.dataset.theme}`;
+    const tg = future ? { ...this.ui.series, forecast: true } : this.ui.series;
+    const fc = this.model.fcCurve(date);
+    const fcLast = this.model.fcLastDay();
+    const maxDay = fcLast && fcLast > today0 ? fcLast : today0;
+    const sig = `${k}|${live}|${isoDate(maxDay)}|${w}|${S0 ? S0.len : -1}|${D?.err || ''}|${live ? Math.floor(minute / 5) : ''}|${JSON.stringify(tg)}|${fc.length}|${s.hasBattery}|${this._root.dataset.theme}`;
     if (sig === this._sig.day) return;
     if (this._dayDrag || this._navDrag || this._pinch) return; // pas de reconstruction pendant un geste
     this._sig.day = sig;
-    const todayIso = isoDate(startOfDay(this.model.now()));
-    const label = live ? "Aujourd'hui" : cap1(fmtDate(date, { weekday: 'long', day: 'numeric', month: 'long', ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }));
+    const todayIso = isoDate(maxDay);
+    const label = live ? "Aujourd'hui" : dayKey(date) === dayKey(addDays(today0, 1)) ? 'Demain (prévision)' : (future ? 'Prévision · ' : '') + cap1(fmtDate(date, { weekday: 'long', day: 'numeric', month: 'long', ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }));
     const T = [['pv', 'Production', 'var(--solar)'], ['forecast', 'Prévision', 'dash'], ['load', 'Consommation', 'var(--home)'], ['import', 'Soutirage', 'var(--gridc)'], ['export', 'Injection', 'var(--gridc)']];
     const head = `<div class="card-head"><h2>Courbe du jour</h2>
         <div class="daynav">
           <button class="btn icon" data-act="day-nav" data-d="-1" aria-label="Jour précédent" title="Jour précédent">‹</button>
           <span class="datepick"><button class="btn" data-act="day-pick" title="Choisir une date">${icon('clock', 15)}<span>${esc(label)}</span></button><input type="date" id="dayDate" data-act="day-date" value="${isoDate(date)}" max="${todayIso}" aria-label="Choisir une date" tabindex="-1"></span>
-          <button class="btn icon" data-act="day-nav" data-d="1" ${live ? 'disabled' : ''} aria-label="Jour suivant" title="Jour suivant">›</button>
+          <button class="btn icon" data-act="day-nav" data-d="1" ${addDays(date, 1) > maxDay ? 'disabled' : ''} aria-label="Jour suivant" title="${addDays(date, 1) > maxDay ? 'Pas de prévision au-delà' : 'Jour suivant'}">›</button>
           <button class="btn live ${live ? 'on' : ''}" data-act="day-live" title="${live ? 'Affichage en direct' : 'Revenir à aujourd’hui en direct'}"><span class="dot"></span>${live ? 'En direct' : 'Direct'}</button>
         </div></div>
       <div class="card-head"><div class="toggles">${T.map(([key, l, c]) => `<button class="tg ${tg[key] ? 'on' : ''}" data-act="tg" data-k="${key}" aria-pressed="${!!tg[key]}"><i class="${c === 'dash' ? 'dash' : ''}" style="background:${c === 'dash' ? '' : c}${key === 'export' ? ';background:repeating-linear-gradient(90deg,var(--gridc) 0 2px,transparent 2px 4px)' : ''}"></i>${l}</button>`).join('')}</div>
@@ -395,7 +399,7 @@ class SolarPanel extends HTMLElement {
     const hasData = S0.pv.some(ok) || S0.load.some(ok);
     const sun = this._demo && live ? this._demoHass.sim(new Date(), true).sun : null;
     const soc = s.hasBattery && S0.soc.some(ok);
-    this._day = { S: S0, fc, minute, sun, w, soc, live };
+    this._day = { S: S0, fc, minute, sun, w, soc, live, future, tg };
     const rows = [];
     const tot = { pv: 0, fc: 0, ld: 0, im: 0, ex: 0 };
     for (let h = 0; h < 24; h++) {
@@ -414,7 +418,7 @@ class SolarPanel extends HTMLElement {
       <div class="chart" id="dayWrap" tabindex="0" aria-label="Courbe de puissance. Flèches : se déplacer, + et − : zoomer, 0 : toute la journée.">
         <div id="dayChart"></div>
         ${soc ? `<div class="subchart-title">Batterie (%) · réserve ${this.cfg.battery.reserve_soc} %</div><div id="socChart"></div>` : ''}
-        ${hasData ? '' : `<div class="dayempty">Aucune donnée enregistrée pour cette journée</div>`}
+        ${hasData || (future && fc.length) ? '' : `<div class="dayempty">${future ? 'Pas de prévision pour ce jour' : 'Aucune donnée enregistrée pour cette journée'}</div>`}
         <div class="tip" id="dayTip"></div><div class="dayhint" id="dayHint"></div>
       </div>
       <div id="dayNav" title="Vue d’ensemble : glisser la fenêtre pour se déplacer, ses bords pour zoomer"></div>
@@ -427,12 +431,12 @@ class SolarPanel extends HTMLElement {
   _drawDay() {
     const d = this._day; if (!d) return;
     const { a, b } = this.ui.view;
-    const { svg, geo } = dayChartSVG({ w: d.w, S: d.S, fc: d.fc, minute: d.minute, tg: this.ui.series, sun: d.sun, a, b, sel: this._daySel });
+    const { svg, geo } = dayChartSVG({ w: d.w, S: d.S, fc: d.fc, minute: d.minute, tg: d.tg, sun: d.sun, a, b, sel: this._daySel });
     this._dayGeo = geo;
     const c = this.$('#dayChart'); if (!c) return;
     c.innerHTML = svg;
     if (d.soc) this.$('#socChart').innerHTML = socSVG({ w: d.w, soc: d.S.soc, minute: d.minute, reserve: +this.cfg.battery.reserve_soc, a, b });
-    this.$('#dayNav').innerHTML = navSVG({ w: d.w, S: d.S, a, b, minute: d.minute });
+    this.$('#dayNav').innerHTML = navSVG({ w: d.w, S: d.S, a, b, minute: d.minute, fc: d.fc });
     const full = a <= 0 && b >= 1440;
     const wrap = this.$('#dayWrap');
     wrap.classList.toggle('pan', !full);
@@ -445,7 +449,15 @@ class SolarPanel extends HTMLElement {
     const help = coarse ? 'Pincer pour zoomer · glisser la vue d’ensemble pour se déplacer · double-tap : journée entière'
       : full ? 'Glisser : zoomer sur une plage · Ctrl + molette ou pincer : zoom · double-clic : journée entière'
         : 'Glisser : se déplacer · Maj + glisser : nouvelle plage · double-clic : journée entière';
-    this.$('#dayInfo').innerHTML = `<span><b>${full ? 'Journée' : `${fmtHM(a)} – ${fmtHM(Math.min(b, 1439.9))}`}</b> · production <b>${fmtKWh(e(S.pv))}</b> · conso <b>${fmtKWh(e(S.load))}</b> · soutirage ${fmtKWh(e(S.grid, (v) => Math.max(0, v)))} · injection ${fmtKWh(e(S.grid, (v) => Math.max(0, -v)))}${pk && pk.w > 0 ? ` · pic ${fmtW(pk.w)} à ${fmtHM(pk.m)}` : ''}${S.res === 'hour' ? ' · <span title="Le détail 5 min a été purgé par le recorder : moyennes horaires des statistiques longue durée">résolution horaire</span>' : ''}</span><span class="muted">${help}</span>`;
+    const fcIn = d.fc.filter((p) => p.m >= a && p.m < b);
+    const fcK = fcIn.length ? fcIn.reduce((t, p) => t + p.wh, 0) / 1000 : null;
+    const fcPk = fcIn.reduce((m, p) => (!m || p.w > m.w ? p : m), null);
+    const rng = `<b>${full ? 'Journée' : `${fmtHM(a)} – ${fmtHM(Math.min(b, 1439.9))}`}</b>`;
+    if (d.future) {
+      this.$('#dayInfo').innerHTML = `<span>${rng} · production prévue <b>${fmtKWh(fcK)}</b>${fcPk ? ` · pic prévu ${fmtW(fcPk.w)} vers ${fmtHM(fcPk.m - 30)}` : ''}</span><span class="muted">${help}</span>`;
+      return;
+    }
+    this.$('#dayInfo').innerHTML = `<span>${rng} · production <b>${fmtKWh(e(S.pv))}</b> · conso <b>${fmtKWh(e(S.load))}</b> · soutirage ${fmtKWh(e(S.grid, (v) => Math.max(0, v)))} · injection ${fmtKWh(e(S.grid, (v) => Math.max(0, -v)))}${pk && pk.w > 0 ? ` · pic ${fmtW(pk.w)} à ${fmtHM(pk.m)}` : ''}${ok(fcK) ? ` · prévu ${fmtKWh(fcK)}` : ''}${S.res === 'hour' ? ' · <span title="Le détail 5 min a été purgé par le recorder : moyennes horaires des statistiques longue durée">résolution horaire</span>' : ''}</span><span class="muted">${help}</span>`;
   }
 
   async _loadDay(date) {
@@ -457,8 +469,10 @@ class SolarPanel extends HTMLElement {
     finally { this._dayLoading = null; this._sig.day = null; this._render(); }
   }
   _setDay(date) {
-    const today = startOfDay(this.model.now());
-    this.ui.dayDate = !date || date >= today ? null : startOfDay(date);
+    const today = startOfDay(this.model.now()), last = this.model.fcLastDay();
+    let d = date ? startOfDay(date) : null;
+    if (d && d > today && (!last || d > last)) d = last && last > today ? last : today;
+    this.ui.dayDate = !d || dayKey(d) === dayKey(today) ? null : d;
     this._hoverDay(null);
     this._sig.day = null; this._render();
   }
@@ -626,25 +640,37 @@ class SolarPanel extends HTMLElement {
     const m = clamp(this._minAt(e.clientX), Math.max(0, g.a), Math.min(1439, g.b - 0.01));
     const i = Math.floor(m / STEP);
     const S = d.S;
-    if (i >= (S.len || 0)) return hide();
+    const past = i < (S.len || 0);
     const mid = i * STEP + STEP / 2;
     const fc = d.fc.length ? d.fc.reduce((bb, p) => (Math.abs(p.m - m) < Math.abs(bb.m - m) ? p : bb), d.fc[0]) : null;
+    const fcOk = fc && Math.abs(fc.m - m) <= 60;
+    if (!past && !fcOk) return hide();
     const xx = g.ml + ((mid - g.a) / (g.b - g.a)) * g.pw;
     crosses.forEach((c) => { c.setAttribute('x1', xx); c.setAttribute('x2', xx); c.style.display = 'block'; });
     const yy = (wv) => g.mt + g.ph - (wv / 1000 / g.ymax) * g.ph;
-    const tg = this.ui.series, gr = S.grid[i];
+    const tg = d.tg, gr = S.grid[i];
     const pts = [];
+    if (tg.forecast && fcOk) {
+      // valeur de la prévision interpolée à la position du curseur
+      const L = d.fc, j = L.findIndex((p) => p.m >= mid);
+      const p0 = L[Math.max(0, j - 1)], p1 = L[j < 0 ? L.length - 1 : j];
+      const fw = p0 && p1 && p1.m !== p0.m ? p0.w + ((p1.w - p0.w) * (mid - p0.m)) / (p1.m - p0.m) : fc.w;
+      if (!past || !(tg.pv && ok(S.pv[i]))) pts.push([fw, 'var(--solar)']);
+    }
     if (tg.pv && ok(S.pv[i])) pts.push([S.pv[i], 'var(--solar)']);
     if (tg.load && ok(S.load[i])) pts.push([S.load[i], 'var(--home)']);
     if (tg.import && ok(gr) && gr > 0) pts.push([gr, 'var(--gridc)']);
     if (tg.export && ok(gr) && gr < 0) pts.push([-gr, 'var(--gridc)']);
     if (dots) dots.innerHTML = pts.map(([v, c]) => `<circle cx="${xx}" cy="${yy(v)}" r="4.5" fill="${c}" stroke="var(--surface)" stroke-width="2"/>`).join('');
     const row = (col, l, v) => `<div class="row"><span><i style="background:${col}"></i>${l}</span><span>${v}</span></div>`;
-    let html = `<b>${fmtHM(i * STEP)}${S.res === 'hour' ? ' (moy. horaire)' : ''}</b>${row('var(--solar)', 'Production', fmtW(S.pv[i]))}`;
-    if (d.fc.length) html += row('var(--solar)', 'Prévision', fc && Math.abs(fc.m - m) <= 60 ? fmtW(fc.w) : '—');
-    html += row('var(--home)', 'Consommation', fmtW(S.load[i]));
-    html += row('var(--gridc)', ok(gr) && gr < 0 ? 'Injection' : 'Soutirage', ok(gr) ? fmtW(Math.abs(gr)) : '—');
-    if (d.soc) html += row('var(--battery)', 'Batterie', `${ok(S.soc[i]) ? fmtPct(S.soc[i]) : '—'}${ok(S.batt[i]) && Math.abs(S.batt[i]) > 20 ? ` · ${S.batt[i] > 0 ? '↓' : '↑'} ${fmtW(Math.abs(S.batt[i]))}` : ''}`);
+    let html = `<b>${fmtHM(i * STEP)}${S.res === 'hour' ? ' (moy. horaire)' : ''}</b>`;
+    if (past) html += row('var(--solar)', 'Production', fmtW(S.pv[i]));
+    if (d.fc.length) html += row('var(--solar)', past ? 'Prévision' : 'Production prévue', fcOk ? `${fmtW(fc.w)}${past ? '' : ' (moy. de l’heure)'}` : '—');
+    if (past) {
+      html += row('var(--home)', 'Consommation', fmtW(S.load[i]));
+      html += row('var(--gridc)', ok(gr) && gr < 0 ? 'Injection' : 'Soutirage', ok(gr) ? fmtW(Math.abs(gr)) : '—');
+    }
+    if (past && d.soc) html += row('var(--battery)', 'Batterie', `${ok(S.soc[i]) ? fmtPct(S.soc[i]) : '—'}${ok(S.batt[i]) && Math.abs(S.batt[i]) > 20 ? ` · ${S.batt[i] > 0 ? '↓' : '↑'} ${fmtW(Math.abs(S.batt[i]))}` : ''}`);
     tip.innerHTML = html;
     tip.style.display = 'block';
     const wr = this.$('#dayWrap').getBoundingClientRect();
@@ -677,7 +703,8 @@ class SolarPanel extends HTMLElement {
       const bg = `color-mix(in srgb, ${col} ${Math.round(18 + k * 82)}%, #1d2430)`;
       return `<div class="pnl" style="width:${cw}px;height:${ch}px;background-color:${bg}" title="${esc(I.strings[v]?.name)} · ${ok(per) ? fmtW(per) : '—'}">${ok(per) && cw > 40 ? `${nf0.format(per)}<small>W</small>` : ''}</div>`;
     }).join('');
-    const strs = s.mppts.filter((m) => m.panels > 0 || (m.w || 0) > 20).map((m) => {
+    const firstStr = (m) => (m.strIdx?.length ? Math.min(...m.strIdx) : 99);
+    const strs = s.mppts.filter((m) => m.panels > 0 || (m.w || 0) > 20).sort((a, b) => firstStr(a) - firstStr(b) || a.mppt - b.mppt).map((m) => {
       const pct = ok(m.w) && m.wp ? (m.w / m.wp) * 100 : null;
       const vWarn = ok(m.v) && ok(m.w) && m.w > 50 && (m.v < I.mppt_min_v || m.v > I.mppt_max_v);
       return `<div class="str"><div class="h"><span><i class="sw" style="background:${m.color}"></i>${esc(m.name)} <span class="muted small">MPPT ${m.mppt} · ${m.panels} pan.</span></span><b>${fmtW(m.w)}</b></div>
@@ -805,7 +832,9 @@ class SolarPanel extends HTMLElement {
     const pr = this.model.prices();
     const tot = (l, v, d = '') => `<div>${l}<b>${v}${d}</b></div>`;
     el.innerHTML = head + `
-      <div class="legend toggles" style="margin:4px 0 6px">${mode === 'both' ? '<span class="muted small">Barre de gauche : production · barre de droite : consommation</span>' : ''}${segs.map(([, l, c, op]) => `<span class="tg on" style="cursor:default"><i style="background:${c}${op ? `;opacity:${op}` : ''}"></i>${l}</span>`).join('')}</div>
+      <div class="hleg">${mode === 'both'
+        ? [['▲ Production', HIST_UP], ['▼ Consommation', HIST_DOWN]].map(([t, st]) => `<span class="grp"><b>${t}</b>${st.filter(([k]) => hasB || (k !== 'bc' && k !== 'bd')).map(([, l, c, op]) => `<span><i style="background:${c}${op < 1 ? `;opacity:${op}` : ''}"></i>${l}</span>`).join('')}</span>`).join('')
+        : `<span class="grp">${segs.map(([, l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}</span>`}</div>
       <div class="chart" id="histWrap">${histSVG({ w, buckets: data.buckets, mode, hasBattery: hasB })}<div class="tip" id="histTip"></div></div>
       <div class="totals">
         ${tot('Production', fmtKWh(T.pv), delta(T.pv, PT?.pv))}

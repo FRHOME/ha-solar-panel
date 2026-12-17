@@ -128,7 +128,23 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       check(/Aujourd/.test(await sp.locator('[data-act="day-pick"]').textContent()) && v.a === 0 && v.b === 1440 && await sp.locator('[data-act="day-live"].on').count() === 1, 'courbe : retour en direct sur la journée entière');
       // historique : production et consommation sur le même graphique
       check(await sp.locator('#cb-history [data-act="hm"][data-m="both"].on').count() === 1, 'historique : « Les deux » par défaut');
-      check(/gauche : production/.test(await sp.locator('#cb-history').textContent()), 'historique : légende production / consommation');
+      {
+        const ht = await sp.locator('#cb-history').textContent();
+        check(/▲ Production/.test(ht) && /▼ Consommation/.test(ht) && /Injectée sur le réseau/.test(ht), 'historique : production au-dessus, consommation en dessous, légende en deux groupes');
+        check(await sp.locator('#cb-history .hleg .tg').count() === 0, 'historique : la légende ne ressemble plus à des boutons');
+      }
+      // jours suivants : prévision seule
+      await sp.locator('[data-act="day-nav"][data-d="1"]').click(); await page.waitForTimeout(500);
+      check(/Demain/.test(await sp.locator('[data-act="day-pick"]').textContent()) && /production prévue/.test(await sp.locator('#dayInfo').textContent()), 'courbe : jour suivant = prévision de demain');
+      check(await sp.locator('#dayChart path[stroke-dasharray="5 4"]').count() === 1, 'courbe : courbe de prévision tracée pour demain');
+      for (let k = 0; k < 10; k++) { const nb = sp.locator('[data-act="day-nav"][data-d="1"]'); if (await nb.isDisabled()) break; await nb.click(); await page.waitForTimeout(150); }
+      check(await sp.locator('[data-act="day-nav"][data-d="1"]').isDisabled(), 'courbe : « jour suivant » bloqué après le dernier jour de prévision');
+      await sp.locator('[data-act="day-live"]').click(); await page.waitForTimeout(400);
+      {
+        const names = await sp.locator('#cb-roof .str .h span').allTextContents();
+        const order = names.map((t) => (t.match(/String (\d)/) || [])[1]).filter(Boolean);
+        check(order.join(',') === [...order].sort().join(','), `champ PV : strings dans l’ordre (${order.join(', ')})`);
+      }
       await page.screenshot({ path: path.join(OUT, 'demo-day-zoom.png') });
     }
     const strRows = await sp.locator('#cb-roof .str').count();
