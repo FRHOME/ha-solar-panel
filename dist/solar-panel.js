@@ -2513,7 +2513,7 @@ class SolarPanel extends HTMLElement {
     if (!this._root) this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="root" data-theme="dark"><main><section class="card" data-size="xl"><div class="empty">Chargement du tableau de bord solaire…</div></section></main></div>`;
     this._root = this._root || this.shadowRoot.querySelector('.root');
     this._timer = setInterval(() => this._tick(), 2000);
-    this._ro = new ResizeObserver(() => { const w = this.clientWidth; if (w === this._lastW) return; this._lastW = w; this._compact(); this._sig = {}; this._render(); });
+    this._ro = new ResizeObserver(() => { const w = this.clientWidth; if (w === this._lastW) return; this._lastW = w; this._compact(); this._sig = {}; this._render(); this._renderBar?.(); });
     this._ro.observe(this);
     // Vérifie si une version plus récente du fichier a été installée (HACS)
     this._updT = setTimeout(() => this._checkUpdate(), 15e3);

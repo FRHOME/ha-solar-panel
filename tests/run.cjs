@@ -387,7 +387,10 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     const sp = page.locator('solar-panel');
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     check(!overflow, 'mobile : pas de débordement horizontal');
-    check(await sp.locator('#pbar [data-act="pb-now"]').count() === 0, 'mobile : « Maintenant » passe dans le menu ⋮ (comme HA)');
+    await page.setViewportSize({ width: 900, height: 900 }); await page.waitForTimeout(400);
+    check(await sp.locator('#pbar .pb-acts [data-act="pb-now"]').count() === 1, 'bandeau large : « Maintenant » visible');
+    await page.setViewportSize({ width: 420, height: 900 }); await page.waitForTimeout(400);
+    check(await sp.locator('#pbar [data-act="pb-now"]').count() === 0, 'mobile : « Maintenant » passe dans le menu ⋮ (comme HA), y compris après redimensionnement');
     await sp.locator('#pbar [data-act="pb-menu"]').click(); await page.waitForTimeout(200);
     check(await sp.locator('.pb-menu [data-act="pb-now"]').count() === 1, 'mobile : « Maintenant » dans le menu');
     await sp.locator('.pb-menu [data-act="pb-now"]').click(); await page.waitForTimeout(300);
