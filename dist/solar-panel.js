@@ -1286,9 +1286,10 @@ class Model {
     if (hit && (endEx < new Date() || Date.now() - hit.at < 300e3)) return hit.data;
     const res = await this.hass.callWS({
       type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: endEx.toISOString(),
-      statistic_ids: refs.map(([, r]) => r), period: pDays(P) > 64 ? 'day' : 'hour', types: ['mean'], units: { power: 'W' },
+      // toujours des moyennes horaires : une moyenne journalière ne couvre que les heures où l'onduleur répond
+      statistic_ids: refs.map(([, r]) => r), period: 'hour', types: ['mean'], units: { power: 'W' },
     }).catch(() => null);
-    const h = pDays(P) > 64 ? 24 : 1;
+    const h = 1;
     const data = {};
     for (const [i, r] of refs) { const rows = res?.[r] || []; data[i] = rows.length ? rows.reduce((t, x) => t + (ok(x.mean) ? x.mean : 0), 0) * h / 1000 : null; }
     this.statsCache.set(key, { at: Date.now(), data });
