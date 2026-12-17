@@ -309,6 +309,9 @@ textarea.json { width:100%; height:260px; font-family: ui-monospace, SFMono-Regu
 .toast.err { border-color:var(--crit); }
 footer { text-align:center; color:var(--muted); font-size:11px; padding:0 0 24px; }
 /* ------- Bandeau de période (comme le tableau Énergie de HA) ------- */
+.pbar[hidden] { display:none; }
+.pbar.incard { position:static; padding:0; }
+.pbar.incard .pb-in { width:100%; max-width:none; box-shadow:none; }
 .pbar { position:sticky; bottom:0; z-index:25; display:flex; justify-content:center; padding:8px 12px calc(10px + env(safe-area-inset-bottom)); pointer-events:none; }
 .pb-in { pointer-events:auto; position:relative; width:min(100%, 600px); display:flex; align-items:center; gap:2px; background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:4px 6px 4px 4px; box-shadow:0 6px 24px rgba(0,0,0,.28); }
 .root[data-theme="light"] .pb-in { box-shadow:0 6px 24px rgba(0,0,0,.12); }

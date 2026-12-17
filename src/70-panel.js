@@ -32,6 +32,7 @@ class SolarPanel extends HTMLElement {
     if (!this._root) this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="root" data-theme="dark"><main><section class="card" data-size="xl"><div class="empty">Chargement du tableau de bord solaire…</div></section></main></div>`;
     this._root = this._root || this.shadowRoot.querySelector('.root');
     this._timer = setInterval(() => this._tick(), 2000);
+    if (this._loaded && this.period && !this._periodSub) { this._initPeriod(); this._applyPeriod(PERIOD_SHARED.period); }
     this._ro = new ResizeObserver(() => { const w = this.clientWidth; if (w === this._lastW) return; this._lastW = w; this._compact(); this._sig = {}; this._render(); this._renderBar?.(); });
     this._ro.observe(this);
     // Vérifie si une version plus récente du fichier a été installée (HACS)
@@ -40,7 +41,7 @@ class SolarPanel extends HTMLElement {
     // Hors de Home Assistant (aperçu), on démarre la démo seule.
     setTimeout(() => { if (!this._loaded && !this._realHass) this._init(); }, 400);
   }
-  disconnectedCallback() { clearInterval(this._timer); clearInterval(this._updI); clearTimeout(this._updT); this._ro?.disconnect(); }
+  disconnectedCallback() { clearInterval(this._timer); clearInterval(this._updI); clearTimeout(this._updT); this._ro?.disconnect(); if (this._periodSub) { PERIOD_SHARED.bus.removeEventListener('change', this._periodSub); this._periodSub = null; } }
 
   /* ------------------- Nouvelle version installée ? ------------------- */
   async _checkUpdate() {

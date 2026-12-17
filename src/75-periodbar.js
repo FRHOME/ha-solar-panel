@@ -7,6 +7,9 @@
  * ==================================================================== */
 const PERIOD_STORE_KEYS = ['energy-default-period-_energy_energy', 'solar-panel-default-period'];
 const LIVE_CARDS = ['flow', 'battery', 'alerts', 'controls', 'loads', 'sensors', 'forecast'];
+/* Période commune à toutes les instances de la page : dans un dashboard fait de plusieurs cartes
+   « section », un seul bandeau (section « period ») pilote toutes les cartes, comme le tableau Énergie. */
+const PERIOD_SHARED = (window.__solarPanelPeriod = window.__solarPanelPeriod || { period: null, compare: false, bus: new EventTarget() });
 const PB_ICON = {
   cal: '<rect x="-10" y="-9" width="20" height="19" rx="3"/><path d="M-10,-3 H10 M-5,-12 V-6 M5,-12 V-6"/><rect x="2" y="2" width="4" height="4" rx="1" fill="currentColor" stroke="none"/>',
   dots: '<circle cx="0" cy="-7" r="1.6" fill="currentColor"/><circle r="1.6" fill="currentColor"/><circle cx="0" cy="7" r="1.6" fill="currentColor"/>',
@@ -25,10 +28,23 @@ Object.assign(SolarPanel.prototype, {
     let key = null;
     try { for (const k of PERIOD_STORE_KEYS) { const v = localStorage.getItem(k); if (v && PERIOD_PRESETS.some(([p]) => p === v)) { key = v; break; } } } catch (e) { /* stockage indisponible */ }
     if (!key) key = 'today'; // comme HA : « Aujourd'hui » tant qu'aucun raccourci n'a été choisi
-    this.period = presetRange(key, this.model.now());
-    this.compare = false;
+    if (!PERIOD_SHARED.period) PERIOD_SHARED.period = presetRange(key, this.model.now());
+    this.period = { ...PERIOD_SHARED.period };
+    this.compare = PERIOD_SHARED.compare;
     this.ui.view = { a: 0, b: pDays(this.period) * 1440 };
+    if (!this._periodSub) {
+      this._periodSub = () => {
+        const P = PERIOD_SHARED.period;
+        if (this._periodKey(P) !== this._periodKey()) this._applyPeriod(P);
+        if (this.compare !== PERIOD_SHARED.compare) { this.compare = PERIOD_SHARED.compare; for (const k of ['day', 'hist', 'kpis']) this._sig[k] = null; this._render(); this._renderBar(); }
+      };
+      PERIOD_SHARED.bus.addEventListener('change', this._periodSub);
+    }
   },
+  /* Carte de dashboard (élément créé par une carte Lovelace qui hérite du panneau) */
+  _isCard() { return !!this._cardConfig; },
+  /* Le bandeau s'affiche dans le panneau, ou dans la seule carte « section: period » d'un dashboard. */
+  _barOwner() { return !this._isCard() || this._cardConfig.section === 'period' || this._cardConfig.period_bar === true; },
   _storePreset(k) {
     try { for (const s of PERIOD_STORE_KEYS) localStorage.setItem(s, k); } catch (e) { /* stockage indisponible */ }
   },
@@ -36,6 +52,11 @@ Object.assign(SolarPanel.prototype, {
 
   setPeriod(P) {
     if (!P || this._periodKey(P) === this._periodKey()) { this._renderBar(); return; }
+    PERIOD_SHARED.period = { start: new Date(P.start), end: new Date(P.end) };
+    this._applyPeriod(PERIOD_SHARED.period);
+    PERIOD_SHARED.bus.dispatchEvent(new Event('change'));
+  },
+  _applyPeriod(P) {
     this.period = { start: new Date(P.start), end: new Date(P.end) };
     this.ui.view = { a: 0, b: pDays(this.period) * 1440 };
     this._dayData = null; this._daySel = null; this._hoverDay?.(null);
@@ -48,6 +69,9 @@ Object.assign(SolarPanel.prototype, {
   /* ------------------------------ Bandeau ------------------------------ */
   _renderBar() {
     const el = this.$('#pbar'); if (!el || !this.period) return;
+    if (!this._barOwner()) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.classList.toggle('incard', this._isCard());
     const L = periodLabel(this.period, this.model.now());
     const narrow = this._narrowBar();
     const menu = this._pbMenu ? `<div class="pb-menu" role="menu">
@@ -122,7 +146,7 @@ Object.assign(SolarPanel.prototype, {
       try { if (localStorage.getItem(PERIOD_STORE_KEYS[0]) === 'yesterday') this._storePreset('today'); } catch (e) { /* rien */ }
       return this.setPeriod(nowRange(this.period, this.model.now()));
     }
-    else if (a === 'pb-compare') { this.compare = !this.compare; this._pbMenu = false; for (const k of ['day', 'hist', 'kpis']) this._sig[k] = null; this._render(); }
+    else if (a === 'pb-compare') { this.compare = !this.compare; PERIOD_SHARED.compare = this.compare; this._pbMenu = false; for (const k of ['day', 'hist', 'kpis']) this._sig[k] = null; this._render(); PERIOD_SHARED.bus.dispatchEvent(new Event('change')); }
     else if (a === 'pb-csv') { this._pbMenu = false; this._downloadCSV(); }
     else if (a === 'pb-preset') { const k = t.dataset.k; this._storePreset(k); this._pick = null; return this.setPeriod(presetRange(k, this.model.now())); }
     else if (a === 'pb-m') { const m = this._pick.month; this._pick.month = new Date(m.getFullYear(), m.getMonth() + Number(t.dataset.d), 1); }

@@ -211,6 +211,33 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       await page.screenshot({ path: path.join(OUT, 'demo-periode.png') });
       await preset('today');
     }
+    // Dashboard en cartes « section » (comme la vue /lovelace/solaire) : un seul bandeau, période commune
+    {
+      await page.evaluate(async () => {
+        const m = await import('/dist/solar-panel.js');
+        class Sec extends m.SolarPanel {
+          setConfig(c) { this._cardConfig = c; this._section = c.section; }
+          _applyConfig(cfg) { const c = structuredClone(cfg); for (const k of Object.keys(c.display.cards)) c.display.cards[k].show = k === this._section; c.display.order = [this._section, ...c.display.order.filter((k) => k !== this._section)]; super._applyConfig(c); }
+        }
+        if (!customElements.get('test-sec')) customElements.define('test-sec', Sec);
+        for (const sec of ['kpis', 'history', 'period']) { const e = document.createElement('test-sec'); e.setConfig({ section: sec }); e.id = `sec-${sec}`; document.body.appendChild(e); }
+      });
+      await page.waitForTimeout(3000);
+      const bars = await page.evaluate(() => ['kpis', 'history', 'period'].map((k) => { const b = document.getElementById(`sec-${k}`).shadowRoot.querySelector('#pbar'); return b && !b.hidden && !!b.querySelector('.pb-in'); }));
+      check(bars.join(',') === 'false,false,true', `cartes section : un seul bandeau, dans la carte « period » (${bars})`);
+      const sec = page.locator('#sec-period');
+      await sec.locator('[data-act="pb-open"]').click(); await page.waitForTimeout(150);
+      await sec.locator('[data-act="pb-preset"][data-k="yesterday"]').click(); await page.waitForTimeout(2500);
+      const titles = await page.evaluate(() => [document.getElementById('sec-kpis').shadowRoot.querySelector('#cb-kpis h2')?.textContent, document.querySelector('solar-panel').shadowRoot.querySelector('#cb-kpis h2')?.textContent]);
+      check(titles.every((t) => /Hier/.test(t || '')), `cartes section : la période choisie s’applique à toutes les cartes (${titles.join(' / ')})`);
+      check(await page.evaluate(() => document.getElementById('sec-history').shadowRoot.querySelectorAll('#histWrap .bar-hit').length) === 24, 'cartes section : historique d’hier (24 barres)');
+      const secClick = (a) => page.evaluate((x) => { const R = document.getElementById('sec-period').shadowRoot; R.querySelector(`[data-act="${x}"]`).click(); }, a);
+      await secClick('pb-menu'); await secClick('pb-compare'); await page.waitForTimeout(2000);
+      check(await page.evaluate(() => /Période précédente/.test(document.getElementById('sec-history').shadowRoot.querySelector('#cb-history').textContent)), 'cartes section : « Comparer » partagé');
+      await secClick('pb-menu'); await secClick('pb-compare'); await page.waitForTimeout(500);
+      await secClick('pb-now'); await page.waitForTimeout(1500);
+      await page.evaluate(() => ['kpis', 'history', 'period'].forEach((k) => document.getElementById(`sec-${k}`).remove()));
+    }
     // Calculs de période : comparaison directe avec la logique de HA
     {
       const r = await page.evaluate(async () => {

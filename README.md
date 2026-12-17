@@ -118,3 +118,16 @@ npm run bump -- 2.1.0
 ```
 
 Pour la démo locale : servir le dépôt (`python3 -m http.server`) et ouvrir `tests/pages/demo.html`.
+
+### Dashboard en cartes « section »
+
+Si tu affiches les cartes du panneau une par une dans un dashboard (carte personnalisée qui hérite de `SolarPanel`
+et définit `_cardConfig.section`), toutes les cartes partagent la même période. Le bandeau de période ne s'affiche
+que dans la carte `section: period`, à mettre en pied de vue, comme le tableau Énergie de HA :
+
+```yaml
+footer:
+  card:
+    type: custom:solar-section-card
+    section: period
+```

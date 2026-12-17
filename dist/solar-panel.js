@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '3.0.1';
+const VERSION = '3.0.2';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -2141,6 +2141,9 @@ textarea.json { width:100%; height:260px; font-family: ui-monospace, SFMono-Regu
 .toast.err { border-color:var(--crit); }
 footer { text-align:center; color:var(--muted); font-size:11px; padding:0 0 24px; }
 /* ------- Bandeau de période (comme le tableau Énergie de HA) ------- */
+.pbar[hidden] { display:none; }
+.pbar.incard { position:static; padding:0; }
+.pbar.incard .pb-in { width:100%; max-width:none; box-shadow:none; }
 .pbar { position:sticky; bottom:0; z-index:25; display:flex; justify-content:center; padding:8px 12px calc(10px + env(safe-area-inset-bottom)); pointer-events:none; }
 .pb-in { pointer-events:auto; position:relative; width:min(100%, 600px); display:flex; align-items:center; gap:2px; background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:4px 6px 4px 4px; box-shadow:0 6px 24px rgba(0,0,0,.28); }
 .root[data-theme="light"] .pb-in { box-shadow:0 6px 24px rgba(0,0,0,.12); }
@@ -2513,6 +2516,7 @@ class SolarPanel extends HTMLElement {
     if (!this._root) this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="root" data-theme="dark"><main><section class="card" data-size="xl"><div class="empty">Chargement du tableau de bord solaire…</div></section></main></div>`;
     this._root = this._root || this.shadowRoot.querySelector('.root');
     this._timer = setInterval(() => this._tick(), 2000);
+    if (this._loaded && this.period && !this._periodSub) { this._initPeriod(); this._applyPeriod(PERIOD_SHARED.period); }
     this._ro = new ResizeObserver(() => { const w = this.clientWidth; if (w === this._lastW) return; this._lastW = w; this._compact(); this._sig = {}; this._render(); this._renderBar?.(); });
     this._ro.observe(this);
     // Vérifie si une version plus récente du fichier a été installée (HACS)
@@ -2521,7 +2525,7 @@ class SolarPanel extends HTMLElement {
     // Hors de Home Assistant (aperçu), on démarre la démo seule.
     setTimeout(() => { if (!this._loaded && !this._realHass) this._init(); }, 400);
   }
-  disconnectedCallback() { clearInterval(this._timer); clearInterval(this._updI); clearTimeout(this._updT); this._ro?.disconnect(); }
+  disconnectedCallback() { clearInterval(this._timer); clearInterval(this._updI); clearTimeout(this._updT); this._ro?.disconnect(); if (this._periodSub) { PERIOD_SHARED.bus.removeEventListener('change', this._periodSub); this._periodSub = null; } }
 
   /* ------------------- Nouvelle version installée ? ------------------- */
   async _checkUpdate() {
@@ -3770,6 +3774,9 @@ class SolarPanel extends HTMLElement {
  * ==================================================================== */
 const PERIOD_STORE_KEYS = ['energy-default-period-_energy_energy', 'solar-panel-default-period'];
 const LIVE_CARDS = ['flow', 'battery', 'alerts', 'controls', 'loads', 'sensors', 'forecast'];
+/* Période commune à toutes les instances de la page : dans un dashboard fait de plusieurs cartes
+   « section », un seul bandeau (section « period ») pilote toutes les cartes, comme le tableau Énergie. */
+const PERIOD_SHARED = (window.__solarPanelPeriod = window.__solarPanelPeriod || { period: null, compare: false, bus: new EventTarget() });
 const PB_ICON = {
   cal: '<rect x="-10" y="-9" width="20" height="19" rx="3"/><path d="M-10,-3 H10 M-5,-12 V-6 M5,-12 V-6"/><rect x="2" y="2" width="4" height="4" rx="1" fill="currentColor" stroke="none"/>',
   dots: '<circle cx="0" cy="-7" r="1.6" fill="currentColor"/><circle r="1.6" fill="currentColor"/><circle cx="0" cy="7" r="1.6" fill="currentColor"/>',
@@ -3788,10 +3795,23 @@ Object.assign(SolarPanel.prototype, {
     let key = null;
     try { for (const k of PERIOD_STORE_KEYS) { const v = localStorage.getItem(k); if (v && PERIOD_PRESETS.some(([p]) => p === v)) { key = v; break; } } } catch (e) { /* stockage indisponible */ }
     if (!key) key = 'today'; // comme HA : « Aujourd'hui » tant qu'aucun raccourci n'a été choisi
-    this.period = presetRange(key, this.model.now());
-    this.compare = false;
+    if (!PERIOD_SHARED.period) PERIOD_SHARED.period = presetRange(key, this.model.now());
+    this.period = { ...PERIOD_SHARED.period };
+    this.compare = PERIOD_SHARED.compare;
     this.ui.view = { a: 0, b: pDays(this.period) * 1440 };
+    if (!this._periodSub) {
+      this._periodSub = () => {
+        const P = PERIOD_SHARED.period;
+        if (this._periodKey(P) !== this._periodKey()) this._applyPeriod(P);
+        if (this.compare !== PERIOD_SHARED.compare) { this.compare = PERIOD_SHARED.compare; for (const k of ['day', 'hist', 'kpis']) this._sig[k] = null; this._render(); this._renderBar(); }
+      };
+      PERIOD_SHARED.bus.addEventListener('change', this._periodSub);
+    }
   },
+  /* Carte de dashboard (élément créé par une carte Lovelace qui hérite du panneau) */
+  _isCard() { return !!this._cardConfig; },
+  /* Le bandeau s'affiche dans le panneau, ou dans la seule carte « section: period » d'un dashboard. */
+  _barOwner() { return !this._isCard() || this._cardConfig.section === 'period' || this._cardConfig.period_bar === true; },
   _storePreset(k) {
     try { for (const s of PERIOD_STORE_KEYS) localStorage.setItem(s, k); } catch (e) { /* stockage indisponible */ }
   },
@@ -3799,6 +3819,11 @@ Object.assign(SolarPanel.prototype, {
 
   setPeriod(P) {
     if (!P || this._periodKey(P) === this._periodKey()) { this._renderBar(); return; }
+    PERIOD_SHARED.period = { start: new Date(P.start), end: new Date(P.end) };
+    this._applyPeriod(PERIOD_SHARED.period);
+    PERIOD_SHARED.bus.dispatchEvent(new Event('change'));
+  },
+  _applyPeriod(P) {
     this.period = { start: new Date(P.start), end: new Date(P.end) };
     this.ui.view = { a: 0, b: pDays(this.period) * 1440 };
     this._dayData = null; this._daySel = null; this._hoverDay?.(null);
@@ -3811,6 +3836,9 @@ Object.assign(SolarPanel.prototype, {
   /* ------------------------------ Bandeau ------------------------------ */
   _renderBar() {
     const el = this.$('#pbar'); if (!el || !this.period) return;
+    if (!this._barOwner()) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.classList.toggle('incard', this._isCard());
     const L = periodLabel(this.period, this.model.now());
     const narrow = this._narrowBar();
     const menu = this._pbMenu ? `<div class="pb-menu" role="menu">
@@ -3885,7 +3913,7 @@ Object.assign(SolarPanel.prototype, {
       try { if (localStorage.getItem(PERIOD_STORE_KEYS[0]) === 'yesterday') this._storePreset('today'); } catch (e) { /* rien */ }
       return this.setPeriod(nowRange(this.period, this.model.now()));
     }
-    else if (a === 'pb-compare') { this.compare = !this.compare; this._pbMenu = false; for (const k of ['day', 'hist', 'kpis']) this._sig[k] = null; this._render(); }
+    else if (a === 'pb-compare') { this.compare = !this.compare; PERIOD_SHARED.compare = this.compare; this._pbMenu = false; for (const k of ['day', 'hist', 'kpis']) this._sig[k] = null; this._render(); PERIOD_SHARED.bus.dispatchEvent(new Event('change')); }
     else if (a === 'pb-csv') { this._pbMenu = false; this._downloadCSV(); }
     else if (a === 'pb-preset') { const k = t.dataset.k; this._storePreset(k); this._pick = null; return this.setPeriod(presetRange(k, this.model.now())); }
     else if (a === 'pb-m') { const m = this._pick.month; this._pick.month = new Date(m.getFullYear(), m.getMonth() + Number(t.dataset.d), 1); }

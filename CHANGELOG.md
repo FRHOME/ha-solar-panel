@@ -2,6 +2,10 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 3.0.2 — 2026-12-17
+
+- **Dashboards faits de cartes « section »** (cartes Lovelace qui héritent du panneau, comme `solar-section-card`) : une seule période pour toutes les cartes de la page, et le bandeau n'apparaît plus dans chaque carte. Il s'affiche dans une carte dédiée `section: period`, à placer en pied de vue (`footer`), comme le sélecteur de dates du tableau Énergie. « Comparer les données » est aussi partagé.
+
 ## 3.0.1 — 2026-12-17
 
 Corrections relevées en vérifiant la 3.0.0 sur l'installation réelle :
