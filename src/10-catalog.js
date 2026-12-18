@@ -121,6 +121,7 @@ C('export_surplus', 'Injection du surplus', 'mode', 'switch', ['export_surplus']
 C('export_surplus_power', 'Puissance max injectée', 'mode', 'number', ['export_surplus_power']);
 C('max_pv_power', 'Limite de puissance PV', 'mode', 'number', ['pv_power']);
 C('zero_export_power', 'Consigne zéro injection', 'mode', 'number', ['zero_export_power'], { help: 'Puissance soutirée maintenue au CT en mode zéro injection (marge anti-injection).' });
+C('import_power_limiter', 'Limite de soutirage (SG06)', 'mode', 'number', ['import_power_limiter'], { help: 'Registre 36 du protocole V120 : puissance maximale prise au réseau, en W.' });
 C('grid_peak_shaving', 'Écrêtage du soutirage (peak shaving)', 'mode', 'switch', ['grid_peak_shaving']);
 C('grid_peak_shaving_power', 'Puissance max soutirée', 'mode', 'number', ['grid_peak_shaving']);
 C('charging_signal', 'Signal de charge', 'mode', 'select', ['charging_signal']);
@@ -173,6 +174,9 @@ C('grid_voltage_low', 'Protection sous-tension', 'grid', 'number', ['grid_voltag
 C('grid_frequency_high', 'Protection sur-fréquence', 'grid', 'number', ['grid_frequency_protection_high'], { danger: true });
 C('grid_frequency_low', 'Protection sous-fréquence', 'grid', 'number', ['grid_frequency_protection_low'], { danger: true });
 // Système
+C('low_noise_mode', 'Mode silencieux (SG06)', 'system', 'switch', ['low_noise_mode'], { help: 'Registre 34 : réduit le bruit du ventilateur, au prix d’une puissance un peu réduite à forte charge.' });
+C('mppt_multi_point_scanning', 'Balayage MPPT multipoint (SG06)', 'system', 'switch', ['mppt_multi_point_scanning'], { help: 'Registre 28, bit 5 : recherche périodique du meilleur point MPPT, utile en cas d’ombrage partiel.' });
+C('low_power_mode', 'Mode basse consommation', 'system', 'switch', ['low_power_mode'], { danger: true, help: 'Registre 28, bit 2 : mise en veille quand la batterie est faible.' });
 C('inverter_switch', 'Onduleur en marche', 'system', 'switch', [''], { danger: true, help: 'Couper l’onduleur arrête la production et l’alimentation de secours.' });
 C('self_check_time', 'Durée d’autotest', 'system', 'number', ['self_check_time'], { danger: true });
 C('date_time', 'Horloge de l’onduleur', 'system', 'datetime', ['date_time']);

@@ -135,6 +135,10 @@ class DemoHass {
     num('export_surplus_power', 6000, 0, 12000, 100, 'W');
     num('pv_power', 13000, 0, 13000, 100, 'W');
     num('zero_export_power', 20, -20, 500, 1, 'W');
+    num('import_power_limiter', 14950, 0, 65535, 50, 'W');
+    sw(`switch.${P}low_noise_mode`, false);
+    sw(`switch.${P}mppt_multi_point_scanning`, true);
+    sw(`switch.${P}low_power_mode`, false);
     sw(`switch.${P}grid_peak_shaving`, false);
     num('grid_peak_shaving', 9000, 0, 22000, 100, 'W');
     sel('charging_signal', 'Normal', ['Normal', 'Grid', 'Generator', 'Both']);

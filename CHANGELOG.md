@@ -2,6 +2,10 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 3.1.0 — 2026-12-18
+
+- **Réglages propres au SG06LP1** (protocole Deye V120), exposés par l'intégration Solarman adaptée : limite de soutirage (registre 36, onglet Fonctionnement), mode silencieux (registre 34), balayage MPPT multipoint (registre 28, bit 5) et mode basse consommation (registre 28, bit 2), dans l'onglet Système. Le verrouillage du pilotage s'applique toujours.
+
 ## 3.0.3 — 2026-12-17
 
 - **Bandeau en pied de vue** : s'il est recouvert par une barre fixe du dashboard (barre de navigation en bas de l'écran, comme `maison-nav-card`), il remonte automatiquement juste au-dessus, et redescend quand elle disparaît.
