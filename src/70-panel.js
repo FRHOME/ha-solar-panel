@@ -45,6 +45,7 @@ class SolarPanel extends HTMLElement {
 
   /* ------------------- Nouvelle version installée ? ------------------- */
   async _checkUpdate() {
+    if (this._isCard()) return;
     try {
       const u = new URL(import.meta.url);
       u.searchParams.set('_', Date.now());
@@ -99,8 +100,16 @@ class SolarPanel extends HTMLElement {
     this.model.nowFn = this._demo ? () => { const d = startOfDay(new Date()); d.setMinutes(this.ui.demoMinute); return d; } : null;
     this.model.onChange = () => { this._sig = {}; this._render(); };
     this._buildShell();
-    this.model.tick(true).then(() => { this._sig = {}; this._render(); });
+    const needs = this._tickNeeds();
+    if (needs.any) this.model.tick(true, needs).then(() => { this._sig = {}; this._render(); });
     this._render();
+  }
+  _tickNeeds() {
+    const cards = this.cfg.display.cards || {};
+    const shown = Object.keys(cards).filter((k) => cards[k]?.show);
+    const needHist = shown.some((k) => ['day', 'kpis', 'roof', 'balance', 'battery', 'loads'].includes(k));
+    const needFc = shown.some((k) => ['day', 'kpis', 'forecast', 'flow'].includes(k));
+    return { any: shown.length > 0, needHist, needFc };
   }
   _demoConfig(cfg) {
     const c = clone(cfg);
@@ -108,6 +117,8 @@ class SolarPanel extends HTMLElement {
     autodetect(this._demoHass.hass, 'inverter_', c, true);
     Object.assign(c.entities, {
       outdoor_temperature: 'sensor.temperature_exterieure',
+      curtailment: 'binary_sensor.inverter_curtailment',
+      surplus_est: 'sensor.inverter_surplus_estime',
       bms_soc: 'sensor.inverter_battery|Battery BMS SOC', bms_voltage: 'sensor.inverter_battery|Battery BMS Voltage',
       bms_current: 'sensor.inverter_battery|Battery BMS Current', bms_charge_voltage: 'sensor.inverter_battery|Battery BMS Charging Voltage',
       bms_charge_limit: 'sensor.inverter_battery|Battery BMS Charging Current', bms_discharge_limit: 'sensor.inverter_battery|Battery BMS Discharging Current',
@@ -127,8 +138,10 @@ class SolarPanel extends HTMLElement {
   _tick() {
     this._avoidOverlay?.();
     if (!this._loaded) return;
+    const needs = this._tickNeeds();
+    if (!needs.any) return;
     if (this._demo) { this._demoHass.compute(); this.model.setHass(this._demoHass.hass); }
-    this.model.tick();
+    this.model.tick(false, needs);
     for (const [id, t] of this._pending) if (Date.now() - t > 8000) this._pending.delete(id);
     this._render();
   }
@@ -310,7 +323,8 @@ class SolarPanel extends HTMLElement {
     };
     const I = this.cfg.install;
     set('v-pv', fmtW(s.pv));
-    set('s-pv', ok(s.pv) ? `${nf0.format((s.pv / (s.kwc * 1000 || 1)) * 100)} % de ${nf1.format(s.kwc)} kWc${ok(s.fc.now) && !this._root.classList.contains('compact') ? ` · prévu ${fmtW(s.fc.now)}` : ''}` : this.model.ref('pv_power') ? 'indisponible' : 'non configuré');
+    const curtTxt = s.curtailed ? `Bridé${ok(s.surplusEst) && s.surplusEst > 30 ? ` (+${fmtW(s.surplusEst)} dispo)` : ''} · ` : '';
+    set('s-pv', ok(s.pv) ? `${curtTxt}${nf0.format((s.pv / (s.kwc * 1000 || 1)) * 100)} % de ${nf1.format(s.kwc)} kWc${ok(s.fc.now) && !this._root.classList.contains('compact') ? ` · prévu ${fmtW(s.fc.now)}` : ''}` : this.model.ref('pv_power') ? 'indisponible' : 'non configuré');
     flow('pv', s.pv);
     const gImp = (s.grid || 0) > 0;
     set('v-grid', s.gridConnected === false ? 'Coupé' : ok(s.grid) ? fmtW(Math.abs(s.grid)) : '—');

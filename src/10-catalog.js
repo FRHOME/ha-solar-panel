@@ -14,6 +14,8 @@ const SENSORS = [];
 const S = (key, label, group, kind, sfx = [], extra = {}) => SENSORS.push({ key, label, group, kind, sfx, ...extra });
 // Photovoltaïque
 S('pv_power', 'Puissance PV totale', 'pv', 'power', ['pv_power']);
+S('curtailment', 'Bridage solaire (zéro injection)', 'pv', 'binary', []);
+S('surplus_est', 'Surplus solaire estimé', 'pv', 'power', []);
 for (let i = 1; i <= 4; i++) {
   S(`pv${i}_power`, `PV${i} — puissance`, 'pv', 'power', [`pv${i}_power`], { mppt: i });
   S(`pv${i}_voltage`, `PV${i} — tension`, 'pv', 'voltage', [`pv${i}_voltage`], { mppt: i });
@@ -27,6 +29,8 @@ S('grid_current', 'Courant réseau', 'grid', 'current', ['grid_l1_current']);
 S('grid_frequency', 'Fréquence réseau', 'grid', 'freq', ['grid_frequency']);
 S('grid_connected', 'Réseau présent', 'grid', 'binary', ['grid']);
 S('grid_ct_current', 'Courant au CT externe', 'grid', 'current', ['external_ct1_current']);
+S('grid_reactive_power', 'Puissance réactive réseau', 'grid', 'number', ['grid_reactive_power'], { unit: 'var' });
+S('ct_ratio', 'Rapport CT externe', 'grid', 'number', ['ct_ratio']);
 // Maison
 S('load_power', 'Consommation maison', 'load', 'power', ['load_power']);
 S('load_voltage', 'Tension charge', 'load', 'voltage', ['load_l1_voltage', 'load_voltage']);
@@ -41,10 +45,13 @@ S('power_losses', 'Pertes de conversion', 'inverter', 'power', ['power_losses'])
 S('ac_temperature', 'Température radiateur (AC)', 'inverter', 'temp', ['temperature']);
 S('dc_temperature', 'Température DC', 'inverter', 'temp', ['dc_temperature']);
 S('rated_power', 'Puissance nominale', 'inverter', 'power', ['device_rated_power']);
+S('ev_off_grid_soc', 'Borne VE — SoC hors réseau', 'inverter', 'percent', ['ev_off_grid_soc']);
 // État
 S('device_state', "État de l'onduleur", 'status', 'text', ['device_state']);
 S('device_alarm', 'Alarme onduleur', 'status', 'text', ['device_alarm']);
 S('device_fault', 'Défaut onduleur', 'status', 'text', ['device_fault']);
+S('sd_card_status', 'Carte SD onduleur', 'status', 'text', ['sd_card_status']);
+S('forced_off_grid', 'Mode îloté forcé (SG06)', 'status', 'binary', ['forced_off_grid']);
 S('inverter_connected', 'Liaison avec l’onduleur', 'status', 'binary', ['connection']);
 S('poll_interval', 'Intervalle de relevé', 'status', 'number', ['update_interval'], { unit: 's' });
 S('battery_alarm', 'Alarme batterie', 'status', 'binary', ['battery_alarm']);
@@ -57,8 +64,10 @@ S('battery_current', 'Courant batterie', 'battery', 'current', ['battery_current
 S('battery_temperature', 'Température batterie', 'battery', 'temp', ['battery_temperature']);
 S('battery_state', 'Statut batterie', 'battery', 'text', ['battery_state']);
 S('battery_capacity_est', 'Capacité estimée', 'battery', 'energy', ['battery_capacity']);
-S('battery_soh', 'État de santé (SoH)', 'battery', 'percent', []);
+S('battery_soh', 'État de santé (SoH)', 'battery', 'percent', ['deye_battery_soh']);
 S('battery_cycles', 'Cycles', 'battery', 'number', []);
+S('deye_battery_packs', 'Packs batterie Deye', 'battery', 'number', ['deye_battery_packs']);
+S('deye_battery_remaining_ah', 'Capacité restante Deye', 'battery', 'number', ['deye_battery_remaining_capacity'], { unit: 'Ah' });
 // BMS (souvent exposés en attributs : « sensor.inverter_battery|Nom de l'attribut »)
 S('bms_soc', 'SoC BMS', 'bms', 'percent', []);
 S('bms_voltage', 'Tension BMS', 'bms', 'voltage', []);

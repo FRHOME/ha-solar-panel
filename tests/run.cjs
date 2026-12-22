@@ -383,6 +383,48 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     check(gg && gg.flow_from[0]?.stat_energy_from === 'sensor.x_total_energy_import', 'tableau Énergie : ancien schéma conservé s’il est déjà utilisé');
     check(parsed.oldS.imp[0] === 'a' && parsed.oldS.exp[0] === 'b' && parsed.oldS.priceExport === 0.05, 'tableau Énergie : ancien schéma (flow_from / flow_to) lu');
     check(parsed.newS.imp[0] === 'linky:1' && parsed.newS.priceImport === 0.25 && parsed.newS.priceExport === 0.06 && parsed.newS.home[0] === 'sensor.load', 'tableau Énergie : schéma HA 2026 (réseau à plat, source « home ») lu');
+    // Bridage zéro-export, cache WS partagé entre cartes et unavailable()
+    const v32 = await page.evaluate(async () => {
+      const { Model } = await import('/dist/solar-panel.js');
+      const conn = {};
+      let wsCalls = 0;
+      const mkHass = () => ({
+        connection: conn,
+        states: {
+          'sensor.d_pv_power': { state: '1200', attributes: { unit_of_measurement: 'W' } },
+          'sensor.d_pv2_power': { state: '1000', attributes: { unit_of_measurement: 'W' } },
+          'sensor.d_pv3_power': { state: '200', attributes: { unit_of_measurement: 'W' } },
+          'sensor.d_grid_power': { state: '20', attributes: { unit_of_measurement: 'W' } },
+          'sensor.d_load_power': { state: '1220', attributes: { unit_of_measurement: 'W' } },
+          'sensor.d_dc_temperature': { state: 'unavailable', attributes: {} },
+          'sensor.d_generator_energy': { state: 'unknown', attributes: {} },
+          'sensor.d_total_losses': { state: 'unknown', attributes: {} },
+          'binary_sensor.bridage': { state: 'on', attributes: {} },
+          'sensor.surplus': { state: '1450', attributes: { unit_of_measurement: 'W' } },
+        },
+        callWS: async (msg) => { wsCalls++; if (msg.type === 'energy/get_prefs') return { energy_sources: [] }; return {}; },
+      });
+      const m1 = new Model(), m2 = new Model();
+      m1.setHass(mkHass()); m2.setHass(mkHass());
+      await Promise.all([m1.loadPrefs(), m2.loadPrefs()]);
+      m1.cfg.battery.mode = 'off';
+      Object.assign(m1.cfg.entities, {
+        pv_power: 'sensor.d_pv_power', pv2_power: 'sensor.d_pv2_power', pv3_power: 'sensor.d_pv3_power',
+        grid_power: 'sensor.d_grid_power', load_power: 'sensor.d_load_power',
+        dc_temperature: 'sensor.d_dc_temperature', total_gen: 'sensor.d_generator_energy', total_losses: 'sensor.d_total_losses',
+        curtailment: 'binary_sensor.bridage', surplus_est: 'sensor.surplus',
+      });
+      const snap = m1.snapshot();
+      return {
+        wsCalls,
+        unavail: m1.unavailable().length,
+        hasCurtAlert: snap.alerts.some((a) => /bridée/i.test(a.title) && /1,45 kW/.test(a.detail)),
+        hasMpptWarn: snap.alerts.some((a) => /Écart/.test(a.title)),
+      };
+    });
+    check(v32.wsCalls === 1, `cache WS partagé : 1 appel pour 2 cartes simultanées (${v32.wsCalls})`);
+    check(v32.unavail === 0, `unavailable() : ignore Temp. DC sans batterie et totaux à unknown (${v32.unavail})`);
+    check(v32.hasCurtAlert && !v32.hasMpptWarn, 'bridage zéro-export : info surplus affichée et pas de fausse alerte d’écart MPPT');
     check(errs.length === 0, `démo : aucune erreur JS${errs.length ? ` (${errs.join(' | ')})` : ''}`);
     await page.close();
   }

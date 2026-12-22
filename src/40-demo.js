@@ -280,6 +280,17 @@ class DemoHass {
     put(`sensor.${P}device_rated_power`, 8000, 'W');
     put(`sensor.${P}device_state`, this.cs('switch.inverter') === 'off' ? 'Standby' : 'Normal');
     put(`sensor.${P}device_alarm`, 'OK'); put(`sensor.${P}device_fault`, 'OK');
+    put(`sensor.${P}sd_card_status`, 'Normal');
+    st[`binary_sensor.${P}forced_off_grid`] = { entity_id: `binary_sensor.${P}forced_off_grid`, state: 'off', attributes: {} };
+    put(`sensor.${P}grid_reactive_power`, Math.round(90 + 30 * Math.sin(Date.now() / 6000)), 'var');
+    put(`sensor.${P}ct_ratio`, 2000, '');
+    put(`sensor.${P}ev_off_grid_soc`, 95, '%');
+    put(`sensor.${P}deye_battery_packs`, this.battery ? 2 : 0, '');
+    put(`sensor.${P}deye_battery_soh`, this.battery ? 99 : 0, '%');
+    put(`sensor.${P}deye_battery_remaining_capacity`, this.battery ? Math.round((soc / 100) * 200) : 0, 'Ah');
+    const curtW = Math.round(A.curt[i] || 0);
+    st[`binary_sensor.${P}curtailment`] = { entity_id: `binary_sensor.${P}curtailment`, state: curtW > 150 ? 'on' : 'off', attributes: { friendly_name: 'Bridage solaire' } };
+    put(`sensor.${P}surplus_estime`, curtW, 'W', { device_class: 'power', state_class: 'measurement', name: 'Surplus solaire estimé' });
     st[`binary_sensor.${P}battery_alarm`] = { entity_id: `binary_sensor.${P}battery_alarm`, state: 'off', attributes: { device_class: 'problem' } };
     st[`binary_sensor.${P}battery_fault`] = { entity_id: `binary_sensor.${P}battery_fault`, state: 'off', attributes: { device_class: 'problem' } };
     put(`sensor.${P}battery`, this.battery ? Math.round(soc) : 0, '%', {

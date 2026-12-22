@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '3.1.0';
+const VERSION = '3.2.0';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -170,6 +170,8 @@ const SENSORS = [];
 const S = (key, label, group, kind, sfx = [], extra = {}) => SENSORS.push({ key, label, group, kind, sfx, ...extra });
 // Photovoltaïque
 S('pv_power', 'Puissance PV totale', 'pv', 'power', ['pv_power']);
+S('curtailment', 'Bridage solaire (zéro injection)', 'pv', 'binary', []);
+S('surplus_est', 'Surplus solaire estimé', 'pv', 'power', []);
 for (let i = 1; i <= 4; i++) {
   S(`pv${i}_power`, `PV${i} — puissance`, 'pv', 'power', [`pv${i}_power`], { mppt: i });
   S(`pv${i}_voltage`, `PV${i} — tension`, 'pv', 'voltage', [`pv${i}_voltage`], { mppt: i });
@@ -183,6 +185,8 @@ S('grid_current', 'Courant réseau', 'grid', 'current', ['grid_l1_current']);
 S('grid_frequency', 'Fréquence réseau', 'grid', 'freq', ['grid_frequency']);
 S('grid_connected', 'Réseau présent', 'grid', 'binary', ['grid']);
 S('grid_ct_current', 'Courant au CT externe', 'grid', 'current', ['external_ct1_current']);
+S('grid_reactive_power', 'Puissance réactive réseau', 'grid', 'number', ['grid_reactive_power'], { unit: 'var' });
+S('ct_ratio', 'Rapport CT externe', 'grid', 'number', ['ct_ratio']);
 // Maison
 S('load_power', 'Consommation maison', 'load', 'power', ['load_power']);
 S('load_voltage', 'Tension charge', 'load', 'voltage', ['load_l1_voltage', 'load_voltage']);
@@ -197,10 +201,13 @@ S('power_losses', 'Pertes de conversion', 'inverter', 'power', ['power_losses'])
 S('ac_temperature', 'Température radiateur (AC)', 'inverter', 'temp', ['temperature']);
 S('dc_temperature', 'Température DC', 'inverter', 'temp', ['dc_temperature']);
 S('rated_power', 'Puissance nominale', 'inverter', 'power', ['device_rated_power']);
+S('ev_off_grid_soc', 'Borne VE — SoC hors réseau', 'inverter', 'percent', ['ev_off_grid_soc']);
 // État
 S('device_state', "État de l'onduleur", 'status', 'text', ['device_state']);
 S('device_alarm', 'Alarme onduleur', 'status', 'text', ['device_alarm']);
 S('device_fault', 'Défaut onduleur', 'status', 'text', ['device_fault']);
+S('sd_card_status', 'Carte SD onduleur', 'status', 'text', ['sd_card_status']);
+S('forced_off_grid', 'Mode îloté forcé (SG06)', 'status', 'binary', ['forced_off_grid']);
 S('inverter_connected', 'Liaison avec l’onduleur', 'status', 'binary', ['connection']);
 S('poll_interval', 'Intervalle de relevé', 'status', 'number', ['update_interval'], { unit: 's' });
 S('battery_alarm', 'Alarme batterie', 'status', 'binary', ['battery_alarm']);
@@ -213,8 +220,10 @@ S('battery_current', 'Courant batterie', 'battery', 'current', ['battery_current
 S('battery_temperature', 'Température batterie', 'battery', 'temp', ['battery_temperature']);
 S('battery_state', 'Statut batterie', 'battery', 'text', ['battery_state']);
 S('battery_capacity_est', 'Capacité estimée', 'battery', 'energy', ['battery_capacity']);
-S('battery_soh', 'État de santé (SoH)', 'battery', 'percent', []);
+S('battery_soh', 'État de santé (SoH)', 'battery', 'percent', ['deye_battery_soh']);
 S('battery_cycles', 'Cycles', 'battery', 'number', []);
+S('deye_battery_packs', 'Packs batterie Deye', 'battery', 'number', ['deye_battery_packs']);
+S('deye_battery_remaining_ah', 'Capacité restante Deye', 'battery', 'number', ['deye_battery_remaining_capacity'], { unit: 'Ah' });
 // BMS (souvent exposés en attributs : « sensor.inverter_battery|Nom de l'attribut »)
 S('bms_soc', 'SoC BMS', 'bms', 'percent', []);
 S('bms_voltage', 'Tension BMS', 'bms', 'voltage', []);
@@ -667,6 +676,27 @@ function presetOf(P, now = new Date()) {
  * l'historique du jour, les statistiques long terme (tableau Énergie),
  * la prévision et les alertes.
  * ==================================================================== */
+/* Cache WebSocket partagé entre cartes « section » d'un même dashboard (clé = hass.connection).
+   Déduplique aussi les requêtes simultanées en vol. Inactif en mode démo et dans les tests sans connection. */
+const _WS_CACHE = new WeakMap();
+function wsCached(hass, key, ttlMs, fn) {
+  if (!hass || hass.__demo || !hass.connection) return fn();
+  let bag = _WS_CACHE.get(hass.connection);
+  if (!bag) _WS_CACHE.set(hass.connection, (bag = new Map()));
+  const hit = bag.get(key);
+  if (hit) {
+    if (hit.promise) return hit.promise;
+    if (ttlMs === Infinity || Date.now() - hit.at < ttlMs) return Promise.resolve(hit.data);
+  }
+  const promise = Promise.resolve().then(fn).then(
+    (data) => { if (bag.size > 120) bag.delete(bag.keys().next().value); bag.set(key, { at: Date.now(), data }); return data; },
+    (err) => { bag.delete(key); throw err; },
+  );
+  bag.set(key, { promise });
+  return promise;
+}
+function wsCacheDelete(hass, key) { _WS_CACHE.get(hass?.connection)?.delete(key); }
+
 class Model {
   constructor() {
     this.cfg = normalizeConfig({});
@@ -810,7 +840,8 @@ class Model {
       selfCons, selfSuff, kwc, specYield: kwc > 0 ? today.pv / kwc : null, peak, loads, fc,
       invTempAC: this.n('ac_temperature'), invTempDC: this.n('dc_temperature'),
       inverterPower: this.n('inverter_power'), losses: this.n('power_losses'),
-      state: this.t('device_state'), alarm: this.t('device_alarm'), fault: this.t('device_fault'),
+      state: this.t('device_state'), alarm: this.t('device_alarm'), fault: this.t('device_fault'), sdCard: this.t('sd_card_status'),
+      curtailed: this.b('curtailment') === true, surplusEst: this.n('surplus_est'),
       battTemp: this.n('battery_temperature'), battV: this.n('battery_voltage'), battA: this.n('battery_current'),
       battState: this.t('battery_state'), battSoh: this.n('battery_soh'), battCycles: this.n('battery_cycles'),
     };
@@ -837,9 +868,12 @@ class Model {
     const noBatt = !this.batteryPresence().present;
     const check = (label, ref) => { if (ref && !isAvail(this.hass, ref)) out.push({ label, ref }); };
     for (const s of SENSORS) {
-      if (noBatt && ['battery', 'bms'].includes(s.group)) continue;
+      if (noBatt && (['battery', 'bms'].includes(s.group) || s.key === 'dc_temperature')) continue;
       if (s.mppt > this.cfg.install.mppt_count) continue;
-      check(s.label, this.cfg.entities[s.key]);
+      const ref = this.cfg.entities[s.key];
+      if (!ref) continue;
+      if ((s.key === 'total_gen' || s.key === 'total_losses') && readRef(this.hass, ref)?.state === 'unknown') continue;
+      check(s.label, ref);
     }
     for (const x of this.cfg.extra_sensors || []) check(x.label || x.entity, x.entity);
     return out;
@@ -852,6 +886,7 @@ class Model {
     if (s.fault && !/^ok$/i.test(s.fault)) push('crit', `Défaut onduleur : ${s.fault}`);
     if (s.state && /fault|alarm/i.test(s.state)) push('crit', `Onduleur en état « ${s.state} »`);
     if (s.alarm && !/^ok$/i.test(s.alarm)) push('warn', `Alarme onduleur : ${s.alarm}`);
+    if (s.sdCard && /fault/i.test(s.sdCard)) push('warn', 'Défaut carte SD onduleur');
     if (this.b('inverter_connected') === false) push('crit', 'Liaison perdue avec l’onduleur', 'Le module Wi-Fi / Solarman ne répond plus : les valeurs affichées ne sont plus à jour.');
     if (s.gridConnected === false) push('crit', 'Réseau absent', "L'onduleur alimente la sortie de secours (LOAD) seul.");
     if (s.hasBattery) {
@@ -864,8 +899,8 @@ class Model {
     const tmax = Math.max(s.invTempAC ?? -99, s.invTempDC ?? -99);
     if (tmax > T.inverter_temp_warn) push('warn', `Onduleur chaud : ${nf0.format(tmax)} °C`, 'Vérifie la ventilation, la puissance peut être réduite (derating).');
     const act = s.mppts.filter((m) => m.panels > 0 && ok(m.w));
-    // Écart entre strings : dès que le meilleur produit vraiment (> 50 W par panneau), même si l'autre est presque à zéro
-    if (act.length >= 2 && Math.max(...act.map((m) => m.w / m.panels)) > 50) {
+    // Écart entre strings : dès que le meilleur produit vraiment (> 50 W par panneau), sauf en bridage zéro-export (MPPT bridés asymétriquement)
+    if (!s.curtailed && act.length >= 2 && Math.max(...act.map((m) => m.w / m.panels)) > 50) {
       const per = act.map((m) => m.w / m.panels);
       const mx = Math.max(...per), mn = Math.min(...per);
       const d = ((mx - mn) / mx) * 100;
@@ -873,6 +908,9 @@ class Model {
         const lo = act[per.indexOf(mn)];
         push('warn', `Écart de ${nf0.format(d)} % entre MPPT`, `${lo.name} produit ${nf0.format(lo.w)} W (${ok(lo.a) ? `${nf1.format(lo.a)} A` : '— A'}) : ombrage, salissure, connecteur ou panneau défaillant ? À comparer avec l'écran de l'onduleur.`);
       }
+    }
+    if (s.curtailed) {
+      push('info', 'Production bridée (zéro injection)', ok(s.surplusEst) && s.surplusEst > 30 ? `Surplus solaire estimé disponible : ≈ ${fmtW(s.surplusEst)}.` : 'L’onduleur limite la production à la consommation de la maison.');
     }
     for (const m of s.mppts) if (ok(m.v) && m.v > I.max_dc_v * 0.95) push('crit', `Tension ${m.name} proche du maximum : ${nf0.format(m.v)} V`, `Maximum onduleur : ${I.max_dc_v} V.`);
     const outW = ok(s.inverterPower) ? s.inverterPower : null;
@@ -883,19 +921,19 @@ class Model {
   }
 
   /* ----------------------------- Cadence ------------------------------ */
-  async tick(force = false) {
+  async tick(force = false, { needHist = true, needFc = true } = {}) {
     if (!this.hass?.callWS) return;
     const t = Date.now();
     const jobs = [];
     if (force || t - this._t.prefs > 600e3) { this._t.prefs = t; jobs.push(this.loadPrefs()); }
     await Promise.all(jobs);
-    if (force || t - this._t.hist > this.cfg.general.history_refresh_s * 1000) { this._t.hist = t; this.loadHistory(); }
-    if (force || t - this._t.fc > this.cfg.general.forecast_refresh_s * 1000) { this._t.fc = t; this.loadForecast(); }
+    if (needHist && (force || t - this._t.hist > this.cfg.general.history_refresh_s * 1000)) { this._t.hist = t; this.loadHistory(); }
+    if (needFc && (force || t - this._t.fc > this.cfg.general.forecast_refresh_s * 1000)) { this._t.fc = t; this.loadForecast(); }
   }
 
   async loadPrefs() {
     try {
-      this.prefs = await this.hass.callWS({ type: 'energy/get_prefs' });
+      this.prefs = await wsCached(this.hass, 'energy/get_prefs', 600e3, () => this.hass.callWS({ type: 'energy/get_prefs' }));
       this.ep = Model.parsePrefs(this.prefs);
     } catch (e) { this.prefs = null; this.ep = null; }
   }
@@ -957,10 +995,15 @@ class Model {
   async _fetchSeries(ents, start, len, hourlyFallback = false) {
     const end = addDays(start, 1);
     const ids = [...new Set(ents.map(([, r]) => r))];
-    const res = await this.hass.callWS({
-      type: 'history/history_during_period', start_time: start.toISOString(), end_time: end.toISOString(), entity_ids: ids,
-      minimal_response: true, no_attributes: true, significant_changes_only: false,
-    });
+    const res = await wsCached(
+      this.hass,
+      `hist|${start.toISOString()}|${ids.slice().sort().join(',')}`,
+      end > this.now() ? Math.min(60e3, this.cfg.general.history_refresh_s * 1000) : Infinity,
+      () => this.hass.callWS({
+        type: 'history/history_during_period', start_time: start.toISOString(), end_time: end.toISOString(), entity_ids: ids,
+        minimal_response: true, no_attributes: true, significant_changes_only: false,
+      }),
+    );
     const scaleOf = (ref, kind) => { const u = this.hass.states[ref]?.attributes?.unit_of_measurement; return UNIT_SCALE[kind]?.[u] ?? 1; };
     const conv = (k, r, unitScaled = true) => {
       const sc = unitScaled ? scaleOf(r, k === 'soc' ? 'percent' : 'power') : 1;
@@ -1060,7 +1103,7 @@ class Model {
   async loadForecast() {
     if (this.cfg.forecast.source !== 'energy') { this.fcHours = null; return; }
     try {
-      const res = await this.hass.callWS({ type: 'energy/solar_forecast' });
+      const res = await wsCached(this.hass, 'energy/solar_forecast', Math.min(600e3, this.cfg.general.forecast_refresh_s * 1000), () => this.hass.callWS({ type: 'energy/solar_forecast' }));
       const entries = Object.entries(res || {});
       const filt = this.ep?.fcEntries?.length ? entries.filter(([k]) => this.ep.fcEntries.includes(k)) : entries;
       const map = new Map();
@@ -1164,17 +1207,23 @@ class Model {
     const R = this.rangeSpec(P, stat);
     const key = `${R.start.getTime()}|${R.endEx.getTime()}|${R.stat}`;
     const hit = this.statsCache.get(key);
-    const live = R.endEx > new Date();
+    const now = this.now();
+    const live = R.endEx > now;
     if (hit && (!live || Date.now() - hit.at < 120e3)) return hit.data;
     const ids = this.statIds();
     const all = [...new Set([...ids.pv, ...ids.imp, ...ids.exp, ...ids.bd, ...ids.bc, ...(ids.home || [])])];
     if (!all.length) return { R, error: 'Aucune statistique d’énergie : configure le tableau Énergie de HA, ou renseigne les compteurs cumulés (onglet Capteurs).' };
     let res;
     try {
-      res = R.start > new Date() ? {} : await this.hass.callWS({
-        type: 'recorder/statistics_during_period', start_time: R.start.toISOString(), end_time: R.endEx.toISOString(),
-        statistic_ids: all, period: R.stat, types: ['change'], units: { energy: 'kWh' },
-      });
+      res = R.start > now ? {} : await wsCached(
+        this.hass,
+        `stat|${R.start.getTime()}|${R.endEx.getTime()}|${R.stat}|${all.slice().sort().join(',')}`,
+        live ? 120e3 : Infinity,
+        () => this.hass.callWS({
+          type: 'recorder/statistics_during_period', start_time: R.start.toISOString(), end_time: R.endEx.toISOString(),
+          statistic_ids: all, period: R.stat, types: ['change'], units: { energy: 'kWh' },
+        }),
+      );
     } catch (e) { return { R, error: `Statistiques indisponibles : ${e?.message || e}` }; }
     const B = Array.from({ length: R.n }, (_, i) => ({ i, label: R.label(i), pv: 0, imp: 0, exp: 0, bd: 0, bc: 0, home: 0, has: false }));
     const add = (field, list) => {
@@ -1225,21 +1274,27 @@ class Model {
     const start = startOfDay(P.start), endEx = pEndEx(P), total = pDays(P) * 1440;
     const lm = (t) => Math.round((startOfDay(t) - start) / P_DAY) * 1440 + minuteOfDay(t); // minutes « horloge locale » depuis le début
     const key = `p|${start.getTime()}|${endEx.getTime()}|${grain}`;
-    const live = endEx > new Date();
+    const now = this.now();
+    const live = endEx > now;
     const hit = this.dayCache.get(key);
     if (hit && (!live || Date.now() - hit.at < 120e3)) return hit.S;
     const ents = this._seriesRefs();
     const z = (len) => Array(len).fill(null);
-    if (!ents.length || start > new Date()) {
+    if (!ents.length || start > now) {
       const step = grain === '5minute' ? 5 : grain === 'hour' ? 60 : 1440, len = Math.round(total / step);
       return { pv: z(len), load: z(len), grid: z(len), batt: z(len), soc: z(len), strings: [], len: 0, step, t0: start, total, res: grain };
     }
     const ids = [...new Set(ents.map(([, r]) => r))];
     const unitOf = (r) => this.hass.states[r]?.attributes?.unit_of_measurement;
-    const fetch = (period) => this.hass.callWS({
-      type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: endEx.toISOString(),
-      statistic_ids: ids, period, types: ['mean', 'max'], units: { power: 'W' },
-    });
+    const fetch = (period) => wsCached(
+      this.hass,
+      `pwr|${start.getTime()}|${endEx.getTime()}|${period}|${ids.slice().sort().join(',')}`,
+      live ? 120e3 : Infinity,
+      () => this.hass.callWS({
+        type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: endEx.toISOString(),
+        statistic_ids: ids, period, types: ['mean', 'max'], units: { power: 'W' },
+      }),
+    );
     const order = ['5minute', 'hour', 'day'];
     let res = null, used = grain;
     for (let k = order.indexOf(grain); k < order.length; k++) {
@@ -1250,7 +1305,6 @@ class Model {
     }
     const step = used === '5minute' ? 5 : used === 'hour' ? 60 : 1440;
     const len = Math.round(total / step);
-    const now = new Date();
     const S = { step, t0: start, total, res: used, len: now >= endEx ? len : Math.min(len, Math.max(0, Math.ceil(lm(now) / step))) };
     for (const [k, r] of ents) {
       const sign = k === 'grid' ? this.gridSign() : k === 'batt' ? this.battSign() : 1;
@@ -1280,19 +1334,26 @@ class Model {
 
   /* Énergie produite par chaque MPPT sur une période (moyennes horaires de puissance intégrées). */
   async stringEnergy(P) {
-    const start = startOfDay(P.start), endEx = pEndEx(P);
-    if (start > new Date()) return null;
+    const start = startOfDay(P.start), endEx = pEndEx(P), now = this.now();
+    if (start > now) return null;
     const refs = [];
     for (let i = 1; i <= this.cfg.install.mppt_count; i++) { const r = this.ref(`pv${i}_power`); if (r && !r.includes('|')) refs.push([i, r]); }
     if (!refs.length) return null;
     const key = `se|${start.getTime()}|${endEx.getTime()}`;
     const hit = this.statsCache.get(key);
-    if (hit && (endEx < new Date() || Date.now() - hit.at < 300e3)) return hit.data;
-    const res = await this.hass.callWS({
-      type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: endEx.toISOString(),
-      // toujours des moyennes horaires : une moyenne journalière ne couvre que les heures où l'onduleur répond
-      statistic_ids: refs.map(([, r]) => r), period: 'hour', types: ['mean'], units: { power: 'W' },
-    }).catch(() => null);
+    const live = endEx > now;
+    if (hit && (!live || Date.now() - hit.at < 300e3)) return hit.data;
+    const sids = refs.map(([, r]) => r);
+    const res = await wsCached(
+      this.hass,
+      `se|${start.getTime()}|${endEx.getTime()}|${sids.slice().sort().join(',')}`,
+      live ? 300e3 : Infinity,
+      () => this.hass.callWS({
+        type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: endEx.toISOString(),
+        // toujours des moyennes horaires : une moyenne journalière ne couvre que les heures où l'onduleur répond
+        statistic_ids: sids, period: 'hour', types: ['mean'], units: { power: 'W' },
+      }),
+    ).catch(() => null);
     const h = 1;
     const data = {};
     for (const [i, r] of refs) { const rows = res?.[r] || []; data[i] = rows.length ? rows.reduce((t, x) => t + (ok(x.mean) ? x.mean : 0), 0) * h / 1000 : null; }
@@ -1348,6 +1409,7 @@ class Model {
     }
     if (changes.length) {
       await this.hass.callWS({ type: 'energy/save_prefs', energy_sources: src });
+      wsCacheDelete(this.hass, 'energy/get_prefs');
       await this.loadPrefs();
       this.statsCache.clear();
     }
@@ -1636,6 +1698,17 @@ class DemoHass {
     put(`sensor.${P}device_rated_power`, 8000, 'W');
     put(`sensor.${P}device_state`, this.cs('switch.inverter') === 'off' ? 'Standby' : 'Normal');
     put(`sensor.${P}device_alarm`, 'OK'); put(`sensor.${P}device_fault`, 'OK');
+    put(`sensor.${P}sd_card_status`, 'Normal');
+    st[`binary_sensor.${P}forced_off_grid`] = { entity_id: `binary_sensor.${P}forced_off_grid`, state: 'off', attributes: {} };
+    put(`sensor.${P}grid_reactive_power`, Math.round(90 + 30 * Math.sin(Date.now() / 6000)), 'var');
+    put(`sensor.${P}ct_ratio`, 2000, '');
+    put(`sensor.${P}ev_off_grid_soc`, 95, '%');
+    put(`sensor.${P}deye_battery_packs`, this.battery ? 2 : 0, '');
+    put(`sensor.${P}deye_battery_soh`, this.battery ? 99 : 0, '%');
+    put(`sensor.${P}deye_battery_remaining_capacity`, this.battery ? Math.round((soc / 100) * 200) : 0, 'Ah');
+    const curtW = Math.round(A.curt[i] || 0);
+    st[`binary_sensor.${P}curtailment`] = { entity_id: `binary_sensor.${P}curtailment`, state: curtW > 150 ? 'on' : 'off', attributes: { friendly_name: 'Bridage solaire' } };
+    put(`sensor.${P}surplus_estime`, curtW, 'W', { device_class: 'power', state_class: 'measurement', name: 'Surplus solaire estimé' });
     st[`binary_sensor.${P}battery_alarm`] = { entity_id: `binary_sensor.${P}battery_alarm`, state: 'off', attributes: { device_class: 'problem' } };
     st[`binary_sensor.${P}battery_fault`] = { entity_id: `binary_sensor.${P}battery_fault`, state: 'off', attributes: { device_class: 'problem' } };
     put(`sensor.${P}battery`, this.battery ? Math.round(soc) : 0, '%', {
@@ -2537,6 +2610,7 @@ class SolarPanel extends HTMLElement {
 
   /* ------------------- Nouvelle version installée ? ------------------- */
   async _checkUpdate() {
+    if (this._isCard()) return;
     try {
       const u = new URL(import.meta.url);
       u.searchParams.set('_', Date.now());
@@ -2591,8 +2665,16 @@ class SolarPanel extends HTMLElement {
     this.model.nowFn = this._demo ? () => { const d = startOfDay(new Date()); d.setMinutes(this.ui.demoMinute); return d; } : null;
     this.model.onChange = () => { this._sig = {}; this._render(); };
     this._buildShell();
-    this.model.tick(true).then(() => { this._sig = {}; this._render(); });
+    const needs = this._tickNeeds();
+    if (needs.any) this.model.tick(true, needs).then(() => { this._sig = {}; this._render(); });
     this._render();
+  }
+  _tickNeeds() {
+    const cards = this.cfg.display.cards || {};
+    const shown = Object.keys(cards).filter((k) => cards[k]?.show);
+    const needHist = shown.some((k) => ['day', 'kpis', 'roof', 'balance', 'battery', 'loads'].includes(k));
+    const needFc = shown.some((k) => ['day', 'kpis', 'forecast', 'flow'].includes(k));
+    return { any: shown.length > 0, needHist, needFc };
   }
   _demoConfig(cfg) {
     const c = clone(cfg);
@@ -2600,6 +2682,8 @@ class SolarPanel extends HTMLElement {
     autodetect(this._demoHass.hass, 'inverter_', c, true);
     Object.assign(c.entities, {
       outdoor_temperature: 'sensor.temperature_exterieure',
+      curtailment: 'binary_sensor.inverter_curtailment',
+      surplus_est: 'sensor.inverter_surplus_estime',
       bms_soc: 'sensor.inverter_battery|Battery BMS SOC', bms_voltage: 'sensor.inverter_battery|Battery BMS Voltage',
       bms_current: 'sensor.inverter_battery|Battery BMS Current', bms_charge_voltage: 'sensor.inverter_battery|Battery BMS Charging Voltage',
       bms_charge_limit: 'sensor.inverter_battery|Battery BMS Charging Current', bms_discharge_limit: 'sensor.inverter_battery|Battery BMS Discharging Current',
@@ -2619,8 +2703,10 @@ class SolarPanel extends HTMLElement {
   _tick() {
     this._avoidOverlay?.();
     if (!this._loaded) return;
+    const needs = this._tickNeeds();
+    if (!needs.any) return;
     if (this._demo) { this._demoHass.compute(); this.model.setHass(this._demoHass.hass); }
-    this.model.tick();
+    this.model.tick(false, needs);
     for (const [id, t] of this._pending) if (Date.now() - t > 8000) this._pending.delete(id);
     this._render();
   }
@@ -2802,7 +2888,8 @@ class SolarPanel extends HTMLElement {
     };
     const I = this.cfg.install;
     set('v-pv', fmtW(s.pv));
-    set('s-pv', ok(s.pv) ? `${nf0.format((s.pv / (s.kwc * 1000 || 1)) * 100)} % de ${nf1.format(s.kwc)} kWc${ok(s.fc.now) && !this._root.classList.contains('compact') ? ` · prévu ${fmtW(s.fc.now)}` : ''}` : this.model.ref('pv_power') ? 'indisponible' : 'non configuré');
+    const curtTxt = s.curtailed ? `Bridé${ok(s.surplusEst) && s.surplusEst > 30 ? ` (+${fmtW(s.surplusEst)} dispo)` : ''} · ` : '';
+    set('s-pv', ok(s.pv) ? `${curtTxt}${nf0.format((s.pv / (s.kwc * 1000 || 1)) * 100)} % de ${nf1.format(s.kwc)} kWc${ok(s.fc.now) && !this._root.classList.contains('compact') ? ` · prévu ${fmtW(s.fc.now)}` : ''}` : this.model.ref('pv_power') ? 'indisponible' : 'non configuré');
     flow('pv', s.pv);
     const gImp = (s.grid || 0) > 0;
     set('v-grid', s.gridConnected === false ? 'Coupé' : ok(s.grid) ? fmtW(Math.abs(s.grid)) : '—');

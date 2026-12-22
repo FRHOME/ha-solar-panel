@@ -2,6 +2,13 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 3.2.0 — 2026-12-22
+
+- **Performance des dashboards en cartes « section »** : les appels WebSocket (`energy/get_prefs`, `energy/solar_forecast`, historique et statistiques recorder) sont désormais mutualisés et dédupliqués entre toutes les cartes de la page via `hass.connection`. Les cartes qui n'en ont pas besoin (comme `section: period` en pied de vue) ne chargent plus l'historique, la prévision ni `_checkUpdate()`.
+- **Bridage zéro-export & surplus estimé** : deux nouveaux capteurs optionnels (`curtailment` et `surplus_est`) affichent « Bridé (+X W dispo) » sur le nœud Solaire du flux, ajoutent une note informative et évitent les fausses alertes d'écart entre MPPT pendant un bridage asymétrique.
+- **Capteurs SG06 V120 en lecture seule & alertes** : ajout de `sd_card_status` (avec alerte en cas de défaut), `ct_ratio`, `grid_reactive_power`, `forced_off_grid`, `ev_off_grid_soc`, `deye_battery_packs`, `deye_battery_remaining_ah` et auto-détection de `deye_battery_soh`. Sans batterie, `dc_temperature` n'est plus signalée indisponible, pas plus que `total_gen` / `total_losses` lorsqu'ils restent à `unknown` (0 kWh).
+- **Horloge simulée** : `stats()`, `powerRange()` et `stringEnergy()` utilisent `this.now()` au lieu de `new Date()`.
+
 ## 3.1.0 — 2026-12-18
 
 - **Réglages propres au SG06LP1** (protocole Deye V120), exposés par l'intégration Solarman adaptée : limite de soutirage (registre 36, onglet Fonctionnement), mode silencieux (registre 34), balayage MPPT multipoint (registre 28, bit 5) et mode basse consommation (registre 28, bit 2), dans l'onglet Système. Le verrouillage du pilotage s'applique toujours.
