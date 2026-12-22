@@ -143,7 +143,10 @@ class DemoHass {
     num('grid_peak_shaving', 9000, 0, 22000, 100, 'W');
     sel('charging_signal', 'Normal', ['Normal', 'Grid', 'Generator', 'Both']);
     sel('meter', 'Disabled', ['Disabled', 'Enabled', 'Generator']);
+    sw(`switch.${P}external_ct_direction_auto_detect`, false);
     sel('ac_coupling', 'Disabled', ['Disabled', 'Grid', 'Load']);
+    sw(`switch.${P}ev_charge_solar_only`, false);
+    num('ev_charge_max_power', 3000, 0, 8000, 100, 'W');
     sel('battery_operation_mode', this.battery ? 'Capacity' : 'No Battery', ['Voltage', 'Capacity', 'No Battery']);
     sel('battery_control_mode', 'Lithium', ['Lead-Battery (four-stage charging)', 'Lithium']);
     sel('battery_bms_type', 'PYLON', ['PYLON', 'Tianbangda', 'KOK', 'Keith', 'Toppai', 'Peneng 485', 'Jeris 485', 'Sunwoda 485', 'Xinrui 485', 'Tianbangda 485', 'Shenggao Electric CAN']);

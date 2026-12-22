@@ -1171,8 +1171,11 @@ class SolarPanel extends HTMLElement {
         if (dom === 'input_datetime') await H.callService('input_datetime', 'set_datetime', { entity_id: id, time: t });
         else await H.callService('time', 'set_value', { entity_id: id, time: t });
       } else if (type === 'datetime') {
-        if (dom === 'input_datetime') await H.callService('input_datetime', 'set_datetime', { entity_id: id, datetime: new Date().toISOString().slice(0, 19).replace('T', ' ') });
-        else await H.callService('datetime', 'set_value', { entity_id: id, datetime: new Date().toISOString() });
+        if (dom === 'input_datetime') {
+          const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
+          const localDT = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+          await H.callService('input_datetime', 'set_datetime', { entity_id: id, datetime: localDT });
+        } else await H.callService('datetime', 'set_value', { entity_id: id, datetime: new Date().toISOString() });
       } else if (dom === 'script') await H.callService('script', 'turn_on', { entity_id: id });
       else await H.callService(dom, 'press', { entity_id: id });
       this.toast(`${def.label} : commande envoyée`);

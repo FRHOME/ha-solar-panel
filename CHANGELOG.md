@@ -2,6 +2,12 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 3.2.1 — 2026-12-22
+
+- **Commandes SG06 V120** : ajout dans le catalogue `CONTROLS` de l'auto-détection du sens de la pince CT externe (registre 281, sensible), et des réglages borne VE (registre 489 bit 0 « Solaire seul », registre 490 « Puissance max »). Le verrouillage du pilotage reste actif par défaut.
+- **Stockage de config (`ConfigStore`)** : déduplication des lectures simultanées (`frontend/get_system_data`) entre cartes « section » d'une même page (invalidé automatiquement à l'enregistrement).
+- **Horloge (`input_datetime`)** : envoi de l'heure locale au lieu de l'UTC lors de la synchronisation d'un `input_datetime`.
+
 ## 3.2.0 — 2026-12-22
 
 - **Performance des dashboards en cartes « section »** : les appels WebSocket (`energy/get_prefs`, `energy/solar_forecast`, historique et statistiques recorder) sont désormais mutualisés et dédupliqués entre toutes les cartes de la page via `hass.connection`. Les cartes qui n'en ont pas besoin (comme `section: period` en pied de vue) ne chargent plus l'historique, la prévision ni `_checkUpdate()`.

@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '3.2.0';
+const VERSION = '3.2.1';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -292,7 +292,10 @@ C('grid_peak_shaving_power', 'Puissance max soutirée', 'mode', 'number', ['grid
 C('charging_signal', 'Signal de charge', 'mode', 'select', ['charging_signal']);
 // SG06 : « select » Disabled / Enabled / Generator ; anciens profils : interrupteur
 C('meter', 'Compteur externe (Modbus)', 'mode', 'select', ['meter'], { danger: true, alt: ['switch'], help: 'Compteur d’énergie Modbus externe. Avec la pince CT fournie, il reste en général sur « Disabled ».' });
+C('external_ct_direction_auto_detect', 'Auto-détection sens pince CT (SG06)', 'mode', 'switch', ['external_ct_direction_auto_detect'], { danger: true, help: 'Registre 281 du protocole V120 : détection automatique du sens de la pince CT externe.' });
 C('ac_coupling', 'Couplage AC', 'mode', 'select', ['ac_coupling'], { danger: true });
+C('ev_charge_solar_only', 'Borne VE : solaire seul (SG06)', 'mode', 'switch', ['ev_charge_solar_only'], { help: 'Registre 489, bit 0 du protocole V120 : charge véhicule électrique uniquement sur surplus solaire.' });
+C('ev_charge_max_power', 'Borne VE : puissance max (SG06)', 'mode', 'number', ['ev_charge_max_power'], { help: 'Registre 490 du protocole V120 : puissance maximale de charge VE, en W.' });
 // Batterie
 C('battery_operation_mode', 'Gestion batterie', 'battery', 'select', ['battery_operation_mode'], { danger: true, always: true, help: '« No Battery » désactive totalement la batterie.' });
 C('battery_control_mode', 'Technologie', 'battery', 'select', ['battery_control_mode'], { danger: true });
@@ -476,27 +479,46 @@ function autodetect(hass, prefix, cfg, overwrite = false) {
  *  2. sinon frontend/*_user_data (propre à l'utilisateur)
  * La config YAML du panel_custom sert de valeurs par défaut.
  * ==================================================================== */
+const _CFG_CACHE = new WeakMap();
 class ConfigStore {
   constructor() { this.scope = null; this.hasSaved = false; }
   async load(hass, yaml) {
-    let saved = null;
+    let saved = null, scope = null;
     if (hass?.callWS) {
-      try {
-        const r = await hass.callWS({ type: 'frontend/get_system_data', key: STORAGE_KEY });
-        if (r?.value) { saved = r.value; this.scope = 'system'; }
-      } catch (e) { /* commande absente selon la version de HA */ }
-      if (!saved) {
+      const fetchSaved = async () => {
+        try {
+          const r = await hass.callWS({ type: 'frontend/get_system_data', key: STORAGE_KEY });
+          if (r?.value) return { value: r.value, scope: 'system' };
+        } catch (e) { /* commande absente selon la version de HA */ }
         try {
           const r = await hass.callWS({ type: 'frontend/get_user_data', key: STORAGE_KEY });
-          if (r?.value) { saved = r.value; this.scope = 'user'; }
+          if (r?.value) return { value: r.value, scope: 'user' };
         } catch (e) { console.warn('[solar-panel] lecture config impossible', e); }
-      }
+        return { value: null, scope: null };
+      };
+      let res;
+      if (hass.connection && !hass.__demo) {
+        const hit = _CFG_CACHE.get(hass.connection);
+        if (hit && (hit.promise || Date.now() - hit.at < 5000)) {
+          res = hit.promise ? await hit.promise : hit.res;
+        } else {
+          const promise = fetchSaved().then(
+            (r) => { _CFG_CACHE.set(hass.connection, { at: Date.now(), res: r }); return r; },
+            (err) => { _CFG_CACHE.delete(hass.connection); throw err; },
+          );
+          _CFG_CACHE.set(hass.connection, { promise });
+          res = await promise;
+        }
+      } else res = await fetchSaved();
+      saved = res.value; scope = res.scope;
     }
+    this.scope = scope;
     this.hasSaved = !!saved;
     return normalizeConfig(deepMerge(deepMerge(clone(DEFAULT_CONFIG), yaml || {}), saved || {}));
   }
   async save(hass, cfg) {
     const value = clone(cfg);
+    if (hass?.connection) _CFG_CACHE.delete(hass.connection);
     if (hass?.user?.is_admin) {
       try {
         await hass.callWS({ type: 'frontend/set_system_data', key: STORAGE_KEY, value });
@@ -1561,7 +1583,10 @@ class DemoHass {
     num('grid_peak_shaving', 9000, 0, 22000, 100, 'W');
     sel('charging_signal', 'Normal', ['Normal', 'Grid', 'Generator', 'Both']);
     sel('meter', 'Disabled', ['Disabled', 'Enabled', 'Generator']);
+    sw(`switch.${P}external_ct_direction_auto_detect`, false);
     sel('ac_coupling', 'Disabled', ['Disabled', 'Grid', 'Load']);
+    sw(`switch.${P}ev_charge_solar_only`, false);
+    num('ev_charge_max_power', 3000, 0, 8000, 100, 'W');
     sel('battery_operation_mode', this.battery ? 'Capacity' : 'No Battery', ['Voltage', 'Capacity', 'No Battery']);
     sel('battery_control_mode', 'Lithium', ['Lead-Battery (four-stage charging)', 'Lithium']);
     sel('battery_bms_type', 'PYLON', ['PYLON', 'Tianbangda', 'KOK', 'Keith', 'Toppai', 'Peneng 485', 'Jeris 485', 'Sunwoda 485', 'Xinrui 485', 'Tianbangda 485', 'Shenggao Electric CAN']);
@@ -3736,8 +3761,11 @@ class SolarPanel extends HTMLElement {
         if (dom === 'input_datetime') await H.callService('input_datetime', 'set_datetime', { entity_id: id, time: t });
         else await H.callService('time', 'set_value', { entity_id: id, time: t });
       } else if (type === 'datetime') {
-        if (dom === 'input_datetime') await H.callService('input_datetime', 'set_datetime', { entity_id: id, datetime: new Date().toISOString().slice(0, 19).replace('T', ' ') });
-        else await H.callService('datetime', 'set_value', { entity_id: id, datetime: new Date().toISOString() });
+        if (dom === 'input_datetime') {
+          const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
+          const localDT = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+          await H.callService('input_datetime', 'set_datetime', { entity_id: id, datetime: localDT });
+        } else await H.callService('datetime', 'set_value', { entity_id: id, datetime: new Date().toISOString() });
       } else if (dom === 'script') await H.callService('script', 'turn_on', { entity_id: id });
       else await H.callService(dom, 'press', { entity_id: id });
       this.toast(`${def.label} : commande envoyée`);

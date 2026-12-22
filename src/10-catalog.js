@@ -136,7 +136,10 @@ C('grid_peak_shaving_power', 'Puissance max soutirée', 'mode', 'number', ['grid
 C('charging_signal', 'Signal de charge', 'mode', 'select', ['charging_signal']);
 // SG06 : « select » Disabled / Enabled / Generator ; anciens profils : interrupteur
 C('meter', 'Compteur externe (Modbus)', 'mode', 'select', ['meter'], { danger: true, alt: ['switch'], help: 'Compteur d’énergie Modbus externe. Avec la pince CT fournie, il reste en général sur « Disabled ».' });
+C('external_ct_direction_auto_detect', 'Auto-détection sens pince CT (SG06)', 'mode', 'switch', ['external_ct_direction_auto_detect'], { danger: true, help: 'Registre 281 du protocole V120 : détection automatique du sens de la pince CT externe.' });
 C('ac_coupling', 'Couplage AC', 'mode', 'select', ['ac_coupling'], { danger: true });
+C('ev_charge_solar_only', 'Borne VE : solaire seul (SG06)', 'mode', 'switch', ['ev_charge_solar_only'], { help: 'Registre 489, bit 0 du protocole V120 : charge véhicule électrique uniquement sur surplus solaire.' });
+C('ev_charge_max_power', 'Borne VE : puissance max (SG06)', 'mode', 'number', ['ev_charge_max_power'], { help: 'Registre 490 du protocole V120 : puissance maximale de charge VE, en W.' });
 // Batterie
 C('battery_operation_mode', 'Gestion batterie', 'battery', 'select', ['battery_operation_mode'], { danger: true, always: true, help: '« No Battery » désactive totalement la batterie.' });
 C('battery_control_mode', 'Technologie', 'battery', 'select', ['battery_control_mode'], { danger: true });
