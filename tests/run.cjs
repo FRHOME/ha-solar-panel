@@ -458,6 +458,19 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     await page.waitForTimeout(800);
     const calls = await page.evaluate(() => window.calls.filter((c) => c.startsWith('homeassistant.')));
     check(calls.length === 1 && calls[0].includes('switch.deye_'), `HA : appel de service après déverrouillage (${calls[0] || 'aucun'})`);
+    // Upgrade asynchrone (ex. loader.js) : hass posé comme propriété propre avant upgrade ne doit pas bloquer en mode démo
+    const upg = await page.evaluate(async () => {
+      const m = await import('/dist/solar-panel.js');
+      const realH = document.querySelector('solar-panel')._realHass;
+      const el = document.createElement('solar-panel');
+      Object.defineProperty(el, 'hass', { value: realH, writable: true, configurable: true, enumerable: true });
+      document.body.appendChild(el);
+      await new Promise((r) => setTimeout(r, 900));
+      const res = { demo: el._demo, hasReal: !!el._realHass, ownHass: Object.prototype.hasOwnProperty.call(el, 'hass') };
+      el.remove();
+      return res;
+    });
+    check(!upg.demo && upg.hasReal && !upg.ownHass, `HA : upgrade asynchrone (loader.js) récupère hass sans passer en démo (${JSON.stringify(upg)})`);
     await page.screenshot({ path: path.join(OUT, 'mock-ha.png'), fullPage: true });
     check(errs.length === 0, `HA : aucune erreur JS${errs.length ? ` (${errs.join(' | ')})` : ''}`);
     await page.close();

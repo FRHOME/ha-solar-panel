@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '3.2.1';
+const VERSION = '3.2.2';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -2605,8 +2605,26 @@ class SolarPanel extends HTMLElement {
   }
 
   /* ------------------------ Propriétés HA ------------------------ */
+  _upgradeProps() {
+    // Si HA a créé l'élément avant customElements.define() (ex. import asynchrone via loader.js),
+    // les propriétés propres panel/narrow/hass masquent les setters du prototype : on les réapplique.
+    for (const p of ['panel', 'narrow', 'hass']) {
+      if (Object.prototype.hasOwnProperty.call(this, p)) {
+        const v = this[p];
+        delete this[p];
+        this[p] = v;
+      }
+    }
+  }
   set hass(h) {
     this._realHass = h;
+    if (this._autoDemo && h) {
+      this._autoDemo = false;
+      this._loaded = false;
+      this._initing = false;
+      this._init();
+      return;
+    }
     if (!this._loaded) { this._init(); return; }
     if (!this._demo) { this.model.setHass(h); this._throttle(); }
     this._applyTheme();
@@ -2619,6 +2637,7 @@ class SolarPanel extends HTMLElement {
   set route(_) {}
 
   connectedCallback() {
+    this._upgradeProps();
     if (!this._root) this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="root" data-theme="dark"><main><section class="card" data-size="xl"><div class="empty">Chargement du tableau de bord solaire…</div></section></main></div>`;
     this._root = this._root || this.shadowRoot.querySelector('.root');
     this._timer = setInterval(() => this._tick(), 2000);
@@ -2629,9 +2648,9 @@ class SolarPanel extends HTMLElement {
     this._updT = setTimeout(() => this._checkUpdate(), 15e3);
     this._updI = setInterval(() => this._checkUpdate(), 30 * 60e3);
     // Hors de Home Assistant (aperçu), on démarre la démo seule.
-    setTimeout(() => { if (!this._loaded && !this._realHass) this._init(); }, 400);
+    this._demoT = setTimeout(() => { if (!this._loaded && !this._realHass) this._init(); }, 400);
   }
-  disconnectedCallback() { clearInterval(this._timer); clearInterval(this._updI); clearTimeout(this._updT); this._ro?.disconnect(); if (this._periodSub) { PERIOD_SHARED.bus.removeEventListener('change', this._periodSub); this._periodSub = null; } }
+  disconnectedCallback() { clearInterval(this._timer); clearInterval(this._updI); clearTimeout(this._updT); clearTimeout(this._demoT); this._ro?.disconnect(); if (this._periodSub) { PERIOD_SHARED.bus.removeEventListener('change', this._periodSub); this._periodSub = null; } }
 
   /* ------------------- Nouvelle version installée ? ------------------- */
   async _checkUpdate() {
@@ -2660,8 +2679,11 @@ class SolarPanel extends HTMLElement {
     if (this._initing) return;
     this._initing = true;
     let cfg;
-    if (this._realHass) cfg = await this.store.load(this._realHass, this._yaml);
-    else {
+    if (this._realHass) {
+      this._autoDemo = false;
+      cfg = await this.store.load(this._realHass, this._yaml);
+    } else {
+      this._autoDemo = true;
       this._demoHass = new DemoHass({ battery: !!this._yaml?.general?.demo_battery });
       cfg = await this.store.load(this._demoHass.hass, deepMerge({ general: { demo: true } }, this._yaml || {}));
       cfg.general.demo = true;
