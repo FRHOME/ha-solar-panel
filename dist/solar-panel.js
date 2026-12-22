@@ -409,7 +409,7 @@ const DEFAULT_CONFIG = {
 };
 
 function normalizeConfig(cfg) {
-  const c = deepMerge(DEFAULT_CONFIG, cfg || {});
+  const c = deepMerge(clone(DEFAULT_CONFIG), cfg || {});
   const I = c.install;
   I.rows = clamp(Math.round(+I.rows || 1), 1, 12);
   I.cols = clamp(Math.round(+I.cols || 1), 1, 16);
