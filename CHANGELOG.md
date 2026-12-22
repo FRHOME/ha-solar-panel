@@ -2,6 +2,14 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 3.2.3 — 2026-12-22
+
+- **Passage de minuit** : une journée consultée avant sa fin est relue une fois terminée. « Hier » ne garde plus des totaux incomplets quand la page reste ouverte (tablette murale).
+- **Nouveau jour** : si « Aujourd'hui » est affiché, le panneau passe au jour suivant à 1 h du matin, comme le tableau Énergie de HA. Une autre période choisie ne bouge pas.
+- **Courbe d'une période en cours** (semaine, mois) : elle se rafraîchit toutes les 2 minutes au lieu de rester figée.
+- **Mémoire et réseau** : l'historique brut n'est plus gardé en mémoire (seule la courbe à 5 minutes l'est), et chaque rafraîchissement ne relit que les dernières minutes au lieu de toute la journée. Rien n'est rafraîchi quand l'onglet est masqué.
+- **Auto-détection** : les capteurs « Solaire - Bridage actif » et « Solaire - Surplus estimé » sont associés automatiquement.
+
 ## 3.2.2 — 2026-12-22
 
 - **Chargement asynchrone (`loader.js`)** : corrige un blocage en mode démo lorsque Home Assistant crée `<solar-panel>` et affecte `hass` / `panel` / `narrow` avant la fin de l'import dynamique (`_upgradeProps()` réapplique ces propriétés à la connexion, et le panneau sort automatiquement de la démo de repli dès que `hass` arrive).

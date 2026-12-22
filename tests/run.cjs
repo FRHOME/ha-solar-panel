@@ -422,6 +422,45 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
         hasMpptWarn: snap.alerts.some((a) => /Écart/.test(a.title)),
       };
     });
+    // Passage de minuit, relecture incrémentale de l'historique, mémoire
+    const mid = await page.evaluate(async () => {
+      const { Model } = await import('/dist/solar-panel.js');
+      const RD = Date, SP = customElements.get('solar-panel');
+      const d0 = new RD(2026, 11, 21), base = new RD(2026, 11, 21, 14, 2).getTime();
+      let off = 0; const q = [];
+      window.Date = class extends RD { constructor(...a) { if (a.length) super(...a); else super(base + off); } static now() { return base + off; } };
+      try {
+        const H = {
+          connection: {}, states: { 'sensor.pv': { state: '1', attributes: { unit_of_measurement: 'W' } } },
+          callWS: async (m) => {
+            q.push(m);
+            if (m.type.startsWith('history')) {
+              const a = +new RD(m.start_time), rows = [{ s: '7', lu: a / 1000 }];
+              for (let t = +d0; t <= Math.min(base + off, +new RD(m.end_time) - 1); t += 300e3) if (t + 60e3 > a) rows.push({ s: String((t - d0) / 300e3), lu: (t + 60e3) / 1000 });
+              return { 'sensor.pv': rows };
+            }
+            return { 'sensor.e': [{ start: +d0, change: off > 36e5 ? 20 : 8 }] };
+          },
+        };
+        const m = new Model(); m.setHass(H); m.cfg.entities.pv_power = 'sensor.pv';
+        m.statIds = () => ({ pv: ['sensor.e'], imp: [], exp: [], bd: [], bc: [], home: [] });
+        const P = { start: d0, end: new RD(2026, 11, 21, 23, 59, 59, 999) };
+        const a = (await m.stats(P, 'day')).buckets[0].pv;
+        await m.loadHistory(); off = 10 * 60e3; await m.loadHistory();
+        const hq = q.filter((x) => x.type.startsWith('history'));
+        const inc = { from: new RD(hq[1].start_time).getHours(), len: m.series.len, okVals: m.series.pv.every((v, i) => v === i) };
+        off = 20 * 36e5; const b = (await m.stats(P, 'day')).buckets[0].pv;
+        // « Aujourd'hui » suit le changement de jour ; une période choisie ne bouge pas
+        const Sh = window.__solarPanelPeriod, keep = { ...Sh };
+        const run = (hours, follow) => { let got = null; Sh.period = P; Sh.follow = follow; off = hours * 36e5; SP.prototype._followToday.call({ model: m, setPeriod: (x) => { got = x.start.getDate(); } }); return got; };
+        const fol = [run(10.5, true), run(11.2, true), run(11.2, false)];
+        Object.assign(Sh, keep);
+        return { a, b, inc, fol };
+      } finally { window.Date = RD; }
+    });
+    check(mid.a === 8 && mid.b === 20, `minuit : la journée terminée est relue en entier (${mid.a} → ${mid.b} kWh)`);
+    check(mid.inc.from === 13 && mid.inc.len === 171 && mid.inc.okVals, `historique : seuls les derniers points sont relus, sans trou (${JSON.stringify(mid.inc)})`);
+    check(mid.fol[0] === null && mid.fol[1] === 22 && mid.fol[2] === null, `minuit : « Aujourd’hui » suit le nouveau jour après 1 h, pas une autre période (${mid.fol})`);
     check(v32.wsCalls === 1, `cache WS partagé : 1 appel pour 2 cartes simultanées (${v32.wsCalls})`);
     check(v32.unavail === 0, `unavailable() : ignore Temp. DC sans batterie et totaux à unknown (${v32.unavail})`);
     check(v32.hasCurtAlert && !v32.hasMpptWarn, 'bridage zéro-export : info surplus affichée et pas de fausse alerte d’écart MPPT');

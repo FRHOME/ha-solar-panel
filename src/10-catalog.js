@@ -14,8 +14,8 @@ const SENSORS = [];
 const S = (key, label, group, kind, sfx = [], extra = {}) => SENSORS.push({ key, label, group, kind, sfx, ...extra });
 // Photovoltaïque
 S('pv_power', 'Puissance PV totale', 'pv', 'power', ['pv_power']);
-S('curtailment', 'Bridage solaire (zéro injection)', 'pv', 'binary', []);
-S('surplus_est', 'Surplus solaire estimé', 'pv', 'power', []);
+S('curtailment', 'Bridage solaire (zéro injection)', 'pv', 'binary', [], { ids: ['binary_sensor.solaire_bridage_actif'] });
+S('surplus_est', 'Surplus solaire estimé', 'pv', 'power', [], { ids: ['sensor.solaire_surplus_estime'] });
 for (let i = 1; i <= 4; i++) {
   S(`pv${i}_power`, `PV${i} — puissance`, 'pv', 'power', [`pv${i}_power`], { mppt: i });
   S(`pv${i}_voltage`, `PV${i} — tension`, 'pv', 'voltage', [`pv${i}_voltage`], { mppt: i });
@@ -298,7 +298,10 @@ function autodetect(hass, prefix, cfg, overwrite = false) {
   const found = { sensors: 0, controls: 0 };
   if (prefix == null) return found;
   for (const s of SENSORS) {
-    if (!s.sfx.length || (!overwrite && cfg.entities[s.key])) continue;
+    if (!overwrite && cfg.entities[s.key]) continue;
+    // Capteurs hors onduleur (modèles HA) : identifiants complets
+    const full = (s.ids || []).find((id) => hass.states[id]);
+    if (full) { cfg.entities[s.key] = full; found.sensors++; continue; }
     for (const sfx of s.sfx) {
       const id = candidateId(sensorDomain(s), prefix, sfx);
       if (hass.states[id]) { cfg.entities[s.key] = id; found.sensors++; break; }

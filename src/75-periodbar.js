@@ -28,7 +28,7 @@ Object.assign(SolarPanel.prototype, {
     let key = null;
     try { for (const k of PERIOD_STORE_KEYS) { const v = localStorage.getItem(k); if (v && PERIOD_PRESETS.some(([p]) => p === v)) { key = v; break; } } } catch (e) { /* stockage indisponible */ }
     if (!key) key = 'today'; // comme HA : « Aujourd'hui » tant qu'aucun raccourci n'a été choisi
-    if (!PERIOD_SHARED.period) PERIOD_SHARED.period = presetRange(key, this.model.now());
+    if (!PERIOD_SHARED.period) { PERIOD_SHARED.period = presetRange(key, this.model.now()); PERIOD_SHARED.follow = pIsToday(PERIOD_SHARED.period, this.model.now()); }
     this.period = { ...PERIOD_SHARED.period };
     this.compare = PERIOD_SHARED.compare;
     this.ui.view = { a: 0, b: pDays(this.period) * 1440 };
@@ -53,8 +53,16 @@ Object.assign(SolarPanel.prototype, {
   setPeriod(P) {
     if (!P || this._periodKey(P) === this._periodKey()) { this._renderBar(); return; }
     PERIOD_SHARED.period = { start: new Date(P.start), end: new Date(P.end) };
+    PERIOD_SHARED.follow = pIsToday(P, this.model.now());
     this._applyPeriod(PERIOD_SHARED.period);
     PERIOD_SHARED.bus.dispatchEvent(new Event('change'));
+  },
+  /* Comme le tableau Énergie de HA : si « Aujourd'hui » est affiché, on passe au nouveau jour une heure après minuit
+     (les statistiques de la dernière heure sont alors compilées). Une autre période choisie ne bouge pas. */
+  _followToday() {
+    const now = this.model.now(), P = PERIOD_SHARED.period;
+    if (this._demo || !PERIOD_SHARED.follow || !P || +now < +pEndEx(P) + 3600e3) return;
+    this.setPeriod(presetRange('today', now));
   },
   _applyPeriod(P) {
     this.period = { start: new Date(P.start), end: new Date(P.end) };

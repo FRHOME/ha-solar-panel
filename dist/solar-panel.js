@@ -10,7 +10,7 @@
  * Fichier généré à partir de src/*.js (build.sh). Aucune dépendance.
  * Dépôt : https://github.com/FRHOME/ha-solar-panel
  */
-const VERSION = '3.2.2';
+const VERSION = '3.2.3';
 const STEP = 5;                 // minutes par point de série
 const N = 1440 / STEP;          // 288 points par jour
 const STORAGE_KEY = 'solar_panel_config';
@@ -170,8 +170,8 @@ const SENSORS = [];
 const S = (key, label, group, kind, sfx = [], extra = {}) => SENSORS.push({ key, label, group, kind, sfx, ...extra });
 // Photovoltaïque
 S('pv_power', 'Puissance PV totale', 'pv', 'power', ['pv_power']);
-S('curtailment', 'Bridage solaire (zéro injection)', 'pv', 'binary', []);
-S('surplus_est', 'Surplus solaire estimé', 'pv', 'power', []);
+S('curtailment', 'Bridage solaire (zéro injection)', 'pv', 'binary', [], { ids: ['binary_sensor.solaire_bridage_actif'] });
+S('surplus_est', 'Surplus solaire estimé', 'pv', 'power', [], { ids: ['sensor.solaire_surplus_estime'] });
 for (let i = 1; i <= 4; i++) {
   S(`pv${i}_power`, `PV${i} — puissance`, 'pv', 'power', [`pv${i}_power`], { mppt: i });
   S(`pv${i}_voltage`, `PV${i} — tension`, 'pv', 'voltage', [`pv${i}_voltage`], { mppt: i });
@@ -454,7 +454,10 @@ function autodetect(hass, prefix, cfg, overwrite = false) {
   const found = { sensors: 0, controls: 0 };
   if (prefix == null) return found;
   for (const s of SENSORS) {
-    if (!s.sfx.length || (!overwrite && cfg.entities[s.key])) continue;
+    if (!overwrite && cfg.entities[s.key]) continue;
+    // Capteurs hors onduleur (modèles HA) : identifiants complets
+    const full = (s.ids || []).find((id) => hass.states[id]);
+    if (full) { cfg.entities[s.key] = full; found.sensors++; continue; }
     for (const sfx of s.sfx) {
       const id = candidateId(sensorDomain(s), prefix, sfx);
       if (hass.states[id]) { cfg.entities[s.key] = id; found.sensors++; break; }
@@ -701,17 +704,22 @@ function presetOf(P, now = new Date()) {
 /* Cache WebSocket partagé entre cartes « section » d'un même dashboard (clé = hass.connection).
    Déduplique aussi les requêtes simultanées en vol. Inactif en mode démo et dans les tests sans connection. */
 const _WS_CACHE = new WeakMap();
-function wsCached(hass, key, ttlMs, fn) {
+/* Une réponse n'est définitive que si elle a été lue après la fin de la période, une fois les
+   statistiques de la dernière heure compilées par HA. Lue avant, elle est incomplète : elle expire. */
+const SETTLE_MS = 15 * 60e3;
+const settled = (at, end) => end != null && at >= +end + SETTLE_MS;
+/* end : fin de la période demandée ; drop : ne pas garder la réponse en mémoire au-delà de ttlMs (données brutes). */
+function wsCached(hass, key, ttlMs, fn, { end = null, drop = false } = {}) {
   if (!hass || hass.__demo || !hass.connection) return fn();
   let bag = _WS_CACHE.get(hass.connection);
   if (!bag) _WS_CACHE.set(hass.connection, (bag = new Map()));
   const hit = bag.get(key);
   if (hit) {
     if (hit.promise) return hit.promise;
-    if (ttlMs === Infinity || Date.now() - hit.at < ttlMs) return Promise.resolve(hit.data);
+    if (settled(hit.at, end) || Date.now() - hit.at < ttlMs) return Promise.resolve(hit.data);
   }
   const promise = Promise.resolve().then(fn).then(
-    (data) => { if (bag.size > 120) bag.delete(bag.keys().next().value); bag.set(key, { at: Date.now(), data }); return data; },
+    (data) => { if (bag.size > 120) bag.delete(bag.keys().next().value); const e = { at: Date.now(), data }; bag.set(key, e); if (drop) setTimeout(() => { if (bag.get(key) === e) bag.delete(key); }, ttlMs); return data; },
     (err) => { bag.delete(key); throw err; },
   );
   bag.set(key, { promise });
@@ -1014,17 +1022,21 @@ class Model {
 
   /* Séries 5 min d'une journée (len points depuis start). Historique détaillé du recorder,
      sinon (jour purgé du recorder) moyennes horaires des statistiques longue durée. */
-  async _fetchSeries(ents, start, len, hourlyFallback = false) {
+  async _fetchSeries(ents, start, len, hourlyFallback = false, prev = null) {
     const end = addDays(start, 1);
+    // Rafraîchissement : on ne relit que depuis l'avant-dernier point connu, le reste vient de la série précédente
+    const from = prev ? clamp(prev.len - 2, 0, len) : 0;
+    const qStart = new Date(+start + from * STEP * 60000);
     const ids = [...new Set(ents.map(([, r]) => r))];
     const res = await wsCached(
       this.hass,
-      `hist|${start.toISOString()}|${ids.slice().sort().join(',')}`,
-      end > this.now() ? Math.min(60e3, this.cfg.general.history_refresh_s * 1000) : Infinity,
+      `hist|${qStart.toISOString()}|${+end}|${ids.slice().sort().join(',')}`,
+      Math.min(60e3, this.cfg.general.history_refresh_s * 1000),
       () => this.hass.callWS({
-        type: 'history/history_during_period', start_time: start.toISOString(), end_time: end.toISOString(), entity_ids: ids,
+        type: 'history/history_during_period', start_time: qStart.toISOString(), end_time: end.toISOString(), entity_ids: ids,
         minimal_response: true, no_attributes: true, significant_changes_only: false,
       }),
+      { drop: true },
     );
     const scaleOf = (ref, kind) => { const u = this.hass.states[ref]?.attributes?.unit_of_measurement; return UNIT_SCALE[kind]?.[u] ?? 1; };
     const conv = (k, r, unitScaled = true) => {
@@ -1032,7 +1044,8 @@ class Model {
       const sign = k === 'grid' ? this.gridSign() : k === 'batt' ? this.battSign() : 1;
       return (v) => v * sc * sign;
     };
-    const bucket = (id, cv) => {
+    const prevAt = (k) => (from ? (/^s\d$/.test(k) ? prev.strings[+k[1] - 1] : prev[k])?.[from - 1] ?? null : null);
+    const bucket = (id, cv, k) => {
       const acc = Array.from({ length: len }, () => []);
       let first = null;
       for (const r of res?.[id] || []) {
@@ -1041,17 +1054,17 @@ class Model {
         const ts = r.lu ?? r.lc ?? r.last_updated;
         const t = typeof ts === 'number' ? new Date(ts * 1000) : new Date(ts);
         const i = Math.floor((t - start) / 60000 / STEP);
-        if (i < 0) { first = v; continue; }
+        if (i < from || t <= qStart) { first = v; continue; }
         if (i >= len) continue;
         acc[i].push(cv(v));
       }
       const out = [];
-      let last = first != null ? cv(first) : null;
+      let last = first != null ? cv(first) : prevAt(k);
       for (const a of acc) { if (a.length) last = a.reduce((s, x) => s + x, 0) / a.length; out.push(last); }
       return out;
     };
     const S = { res: '5min' };
-    for (const [k, r] of ents) S[k] = bucket(r, conv(k, r));
+    for (const [k, r] of ents) S[k] = bucket(r, conv(k, r), k);
     const empty = (a) => !a || !a.some(ok);
     if (hourlyFallback && empty(S.pv) && empty(S.load) && empty(S.grid)) {
       try {
@@ -1081,6 +1094,11 @@ class Model {
     if (empty(S.pv) && S.strings.some((a) => a.some(ok))) S.pv = Array.from({ length: len }, (_, i) => sum(S.strings.map((a) => a[i])));
     S.pv = S.pv || z(); S.grid = S.grid || z(); S.batt = S.batt || z(); S.soc = S.soc || z();
     if (!S.load) S.load = S.pv.map((p, i) => (ok(p) && ok(S.grid[i]) ? p + S.grid[i] + (S.batt[i] || 0) : null));
+    if (from) {
+      const join = (a, b) => (a || z()).slice(0, from).concat(b.slice(from));
+      for (const k of ['pv', 'load', 'grid', 'batt', 'soc']) S[k] = join(prev[k], S[k]);
+      S.strings = S.strings.map((a, i) => join(prev.strings[i], a));
+    }
     S.len = len;
     return S;
   }
@@ -1092,7 +1110,11 @@ class Model {
     this._busy.hist = true;
     try {
       const nowIdx = clamp(Math.floor(minuteOfDay(this.now()) / STEP), 0, N - 1);
-      this.series = await this._fetchSeries(ents, startOfDay(this.now()), nowIdx + 1);
+      const day = startOfDay(this.now()), k = `${dayKey(day)}|${JSON.stringify(ents)}`;
+      const prev = !this.hass.__demo && this.series && this._histKey === k && nowIdx + 1 >= this.series.len ? this.series : null;
+      const cfg = this.cfg, S = await this._fetchSeries(ents, day, nowIdx + 1, false, prev);
+      if (cfg !== this.cfg) return; // configuration changée pendant la lecture
+      this.series = S; this._histKey = k;
       this.onChange?.('history');
     } catch (e) {
       console.warn('[solar-panel] historique indisponible', e);
@@ -1230,8 +1252,7 @@ class Model {
     const key = `${R.start.getTime()}|${R.endEx.getTime()}|${R.stat}`;
     const hit = this.statsCache.get(key);
     const now = this.now();
-    const live = R.endEx > now;
-    if (hit && (!live || Date.now() - hit.at < 120e3)) return hit.data;
+    if (hit && (settled(hit.at, R.endEx) || Date.now() - hit.at < 120e3)) return hit.data;
     const ids = this.statIds();
     const all = [...new Set([...ids.pv, ...ids.imp, ...ids.exp, ...ids.bd, ...ids.bc, ...(ids.home || [])])];
     if (!all.length) return { R, error: 'Aucune statistique d’énergie : configure le tableau Énergie de HA, ou renseigne les compteurs cumulés (onglet Capteurs).' };
@@ -1240,11 +1261,12 @@ class Model {
       res = R.start > now ? {} : await wsCached(
         this.hass,
         `stat|${R.start.getTime()}|${R.endEx.getTime()}|${R.stat}|${all.slice().sort().join(',')}`,
-        live ? 120e3 : Infinity,
+        120e3,
         () => this.hass.callWS({
           type: 'recorder/statistics_during_period', start_time: R.start.toISOString(), end_time: R.endEx.toISOString(),
           statistic_ids: all, period: R.stat, types: ['change'], units: { energy: 'kWh' },
         }),
+        { end: R.endEx },
       );
     } catch (e) { return { R, error: `Statistiques indisponibles : ${e?.message || e}` }; }
     const B = Array.from({ length: R.n }, (_, i) => ({ i, label: R.label(i), pv: 0, imp: 0, exp: 0, bd: 0, bc: 0, home: 0, has: false }));
@@ -1297,9 +1319,8 @@ class Model {
     const lm = (t) => Math.round((startOfDay(t) - start) / P_DAY) * 1440 + minuteOfDay(t); // minutes « horloge locale » depuis le début
     const key = `p|${start.getTime()}|${endEx.getTime()}|${grain}`;
     const now = this.now();
-    const live = endEx > now;
     const hit = this.dayCache.get(key);
-    if (hit && (!live || Date.now() - hit.at < 120e3)) return hit.S;
+    if (hit && (settled(hit.at, endEx) || Date.now() - hit.at < 120e3)) return hit.S;
     const ents = this._seriesRefs();
     const z = (len) => Array(len).fill(null);
     if (!ents.length || start > now) {
@@ -1311,11 +1332,12 @@ class Model {
     const fetch = (period) => wsCached(
       this.hass,
       `pwr|${start.getTime()}|${endEx.getTime()}|${period}|${ids.slice().sort().join(',')}`,
-      live ? 120e3 : Infinity,
+      120e3,
       () => this.hass.callWS({
         type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: endEx.toISOString(),
         statistic_ids: ids, period, types: ['mean', 'max'], units: { power: 'W' },
       }),
+      { end: endEx },
     );
     const order = ['5minute', 'hour', 'day'];
     let res = null, used = grain;
@@ -1363,18 +1385,18 @@ class Model {
     if (!refs.length) return null;
     const key = `se|${start.getTime()}|${endEx.getTime()}`;
     const hit = this.statsCache.get(key);
-    const live = endEx > now;
-    if (hit && (!live || Date.now() - hit.at < 300e3)) return hit.data;
+    if (hit && (settled(hit.at, endEx) || Date.now() - hit.at < 300e3)) return hit.data;
     const sids = refs.map(([, r]) => r);
     const res = await wsCached(
       this.hass,
       `se|${start.getTime()}|${endEx.getTime()}|${sids.slice().sort().join(',')}`,
-      live ? 300e3 : Infinity,
+      300e3,
       () => this.hass.callWS({
         type: 'recorder/statistics_during_period', start_time: start.toISOString(), end_time: endEx.toISOString(),
         // toujours des moyennes horaires : une moyenne journalière ne couvre que les heures où l'onduleur répond
         statistic_ids: sids, period: 'hour', types: ['mean'], units: { power: 'W' },
       }),
+      { end: endEx },
     ).catch(() => null);
     const h = 1;
     const data = {};
@@ -2749,7 +2771,8 @@ class SolarPanel extends HTMLElement {
 
   _tick() {
     this._avoidOverlay?.();
-    if (!this._loaded) return;
+    if (!this._loaded || document.hidden) return; // onglet masqué : rien à rafraîchir, reprise au tick suivant
+    this._followToday();
     const needs = this._tickNeeds();
     if (!needs.any) return;
     if (this._demo) { this._demoHass.compute(); this.model.setHass(this._demoHass.hass); }
@@ -3034,13 +3057,14 @@ class SolarPanel extends HTMLElement {
     }
     if (single && startOfDay(P.start) > now) return { pv: [], load: [], grid: [], batt: [], soc: [], strings: [], len: 0, step: STEP, t0: startOfDay(P.start), total: 1440, res: 'fc' };
     const c = (this._seriesCache = this._seriesCache || new Map()).get(k);
-    if (c) return c.S || (c.err ? { err: c.err } : null);
-    this._seriesCache.set(k, {});
+    // Une courbe lue avant la fin de sa période est relue toutes les 2 min (l'ancienne reste affichée en attendant)
+    if (c && (c.busy || settled(c.at, pEndEx(P)) || Date.now() - c.at < 120e3)) return c.S || (c.err ? { err: c.err } : null);
+    this._seriesCache.set(k, { ...c, busy: true });
     (single ? this.model.loadDay(P.start).then((S) => ({ ...S, step: STEP, t0: startOfDay(P.start), total: 1440 })) : this.model.powerRange(P))
-      .then((S) => this._seriesCache.set(k, { S }))
-      .catch((e) => this._seriesCache.set(k, { err: String(e?.message || e) }))
+      .then((S) => this._seriesCache.set(k, { S, at: Date.now() }))
+      .catch((e) => this._seriesCache.set(k, { S: c?.S, err: String(e?.message || e), at: Date.now() }))
       .finally(() => { if (this._seriesCache.size > 12) this._seriesCache.delete(this._seriesCache.keys().next().value); this._sig.day = null; this._sig.roof = null; this._render(); });
-    return null;
+    return c?.S || null;
   }
 
   renderDay(s) {
@@ -3941,7 +3965,7 @@ Object.assign(SolarPanel.prototype, {
     let key = null;
     try { for (const k of PERIOD_STORE_KEYS) { const v = localStorage.getItem(k); if (v && PERIOD_PRESETS.some(([p]) => p === v)) { key = v; break; } } } catch (e) { /* stockage indisponible */ }
     if (!key) key = 'today'; // comme HA : « Aujourd'hui » tant qu'aucun raccourci n'a été choisi
-    if (!PERIOD_SHARED.period) PERIOD_SHARED.period = presetRange(key, this.model.now());
+    if (!PERIOD_SHARED.period) { PERIOD_SHARED.period = presetRange(key, this.model.now()); PERIOD_SHARED.follow = pIsToday(PERIOD_SHARED.period, this.model.now()); }
     this.period = { ...PERIOD_SHARED.period };
     this.compare = PERIOD_SHARED.compare;
     this.ui.view = { a: 0, b: pDays(this.period) * 1440 };
@@ -3966,8 +3990,16 @@ Object.assign(SolarPanel.prototype, {
   setPeriod(P) {
     if (!P || this._periodKey(P) === this._periodKey()) { this._renderBar(); return; }
     PERIOD_SHARED.period = { start: new Date(P.start), end: new Date(P.end) };
+    PERIOD_SHARED.follow = pIsToday(P, this.model.now());
     this._applyPeriod(PERIOD_SHARED.period);
     PERIOD_SHARED.bus.dispatchEvent(new Event('change'));
+  },
+  /* Comme le tableau Énergie de HA : si « Aujourd'hui » est affiché, on passe au nouveau jour une heure après minuit
+     (les statistiques de la dernière heure sont alors compilées). Une autre période choisie ne bouge pas. */
+  _followToday() {
+    const now = this.model.now(), P = PERIOD_SHARED.period;
+    if (this._demo || !PERIOD_SHARED.follow || !P || +now < +pEndEx(P) + 3600e3) return;
+    this.setPeriod(presetRange('today', now));
   },
   _applyPeriod(P) {
     this.period = { start: new Date(P.start), end: new Date(P.end) };

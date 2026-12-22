@@ -159,7 +159,8 @@ class SolarPanel extends HTMLElement {
 
   _tick() {
     this._avoidOverlay?.();
-    if (!this._loaded) return;
+    if (!this._loaded || document.hidden) return; // onglet masqué : rien à rafraîchir, reprise au tick suivant
+    this._followToday();
     const needs = this._tickNeeds();
     if (!needs.any) return;
     if (this._demo) { this._demoHass.compute(); this.model.setHass(this._demoHass.hass); }
@@ -444,13 +445,14 @@ class SolarPanel extends HTMLElement {
     }
     if (single && startOfDay(P.start) > now) return { pv: [], load: [], grid: [], batt: [], soc: [], strings: [], len: 0, step: STEP, t0: startOfDay(P.start), total: 1440, res: 'fc' };
     const c = (this._seriesCache = this._seriesCache || new Map()).get(k);
-    if (c) return c.S || (c.err ? { err: c.err } : null);
-    this._seriesCache.set(k, {});
+    // Une courbe lue avant la fin de sa période est relue toutes les 2 min (l'ancienne reste affichée en attendant)
+    if (c && (c.busy || settled(c.at, pEndEx(P)) || Date.now() - c.at < 120e3)) return c.S || (c.err ? { err: c.err } : null);
+    this._seriesCache.set(k, { ...c, busy: true });
     (single ? this.model.loadDay(P.start).then((S) => ({ ...S, step: STEP, t0: startOfDay(P.start), total: 1440 })) : this.model.powerRange(P))
-      .then((S) => this._seriesCache.set(k, { S }))
-      .catch((e) => this._seriesCache.set(k, { err: String(e?.message || e) }))
+      .then((S) => this._seriesCache.set(k, { S, at: Date.now() }))
+      .catch((e) => this._seriesCache.set(k, { S: c?.S, err: String(e?.message || e), at: Date.now() }))
       .finally(() => { if (this._seriesCache.size > 12) this._seriesCache.delete(this._seriesCache.keys().next().value); this._sig.day = null; this._sig.roof = null; this._render(); });
-    return null;
+    return c?.S || null;
   }
 
   renderDay(s) {
