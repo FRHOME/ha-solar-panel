@@ -65,12 +65,12 @@ main { padding:18px 24px 40px; display:grid; gap:16px; grid-template-columns: re
 .tg i.dash { background: repeating-linear-gradient(90deg, var(--solar) 0 4px, transparent 4px 7px) !important; }
 
 /* Flux */
-.flow svg { width:100%; height:auto; display:block; max-height:470px; }
+.flow > svg { width:100%; height:auto; display:block; max-height:470px; }
 .node circle.bg { fill:var(--surface-2); stroke-width:2; }
 .node .lbl { font-size:12px; fill:var(--muted); font-weight:500; }
 .node .val { font-size:20px; fill:var(--text); font-weight:650; }
 .node .sub { font-size:11.5px; fill:var(--text-2); }
-.node .ico { fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.flow .ico, .node .ico { fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 .node.off { opacity:.35; }
 .node.alert circle.bg, .node.alert .sk-box, .node.alert .orb-box { stroke:var(--crit) !important; }
 .wire { fill:none; stroke:var(--grid-line); stroke-width:3; stroke-linecap:round; }
@@ -97,9 +97,9 @@ main { padding:18px 24px 40px; display:grid; gap:16px; grid-template-columns: re
 .ha-wire { stroke-width:2.2; opacity:.55; transition:opacity .4s; }
 .ha-wire.dim { opacity:.16; }
 .ha-glow { transition:opacity .6s; pointer-events:none; }
-.ha-val { font-size:16.5px !important; font-weight:700 !important; }
-.ha-val-sm { font-size:14px !important; font-weight:700 !important; }
-.ha-kwh { font-size:10.5px !important; fill:var(--text-2) !important; }
+.ha-val { font-size:15px !important; font-weight:700 !important; }
+.ha-val-sm { font-size:13px !important; font-weight:700 !important; }
+.ha-kwh { font-size:10px !important; fill:var(--text-2) !important; }
 .ha-lbl { font-size:12.5px !important; fill:var(--text-2) !important; font-weight:600 !important; }
 .ha-sub { font-size:11px !important; fill:var(--muted) !important; }
 .ha-inv-pill rect { fill:var(--surface-2); stroke:var(--border); stroke-width:1; }
@@ -125,7 +125,9 @@ main { padding:18px 24px 40px; display:grid; gap:16px; grid-template-columns: re
 .orb-lbl { font-size:10.5px !important; font-weight:700 !important; letter-spacing:.07em; fill:var(--muted) !important; }
 .orb-val { font-size:21px !important; font-weight:700 !important; }
 .orb-sub { font-size:11px !important; fill:var(--text-2) !important; }
-.orb-hub-val { font-size:25px !important; font-weight:750 !important; }
+.orb-hub-lbl { font-size:9.5px !important; letter-spacing:.08em; }
+.orb-hub-val { font-size:22px !important; font-weight:750 !important; }
+.orb-hub-sub { font-size:10px !important; }
 .flow--orbital circle[id^="orb-"], .flow--orbital rect[id^="bar-orb-"] { transition:stroke-dasharray .5s, width .5s, x .5s; }
 
 /* Template 5 : Cartes & Bus (mobile-first) */
@@ -139,7 +141,7 @@ main { padding:18px 24px 40px; display:grid; gap:16px; grid-template-columns: re
 .cb-tile { background:var(--surface-2); border:1px solid var(--border); border-top:3px solid var(--tc, var(--border)); border-radius:12px; padding:11px 13px; min-width:0; }
 .cb-tile.alert { border-color:var(--crit); border-top-color:var(--crit); }
 .cb-th { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-2); font-weight:600; }
-.cb-th svg { color:var(--tc, var(--text-2)); flex:none; }
+.cb-th svg { width:16px; height:16px; color:var(--tc, var(--text-2)); flex:none; }
 .cb-th small { margin-left:auto; color:var(--muted); font-weight:500; font-size:11px; white-space:nowrap; }
 .cb-tv { font-size:22px; font-weight:700; letter-spacing:-.02em; margin-top:4px; white-space:nowrap; color:var(--text); }
 .cb-tv-sm { font-size:15px; margin-top:7px; white-space:normal; }
@@ -157,7 +159,7 @@ main { padding:18px 24px 40px; display:grid; gap:16px; grid-template-columns: re
 .tpl-card.on { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 10%, var(--surface-2)); box-shadow:0 0 0 1px var(--accent); }
 .tpl-prev { background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:6px; display:flex; align-items:center; justify-content:center; height:76px; overflow:hidden; }
 .tpl-prev svg { width:100%; height:100%; display:block; }
-.tpl-head { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.tpl-head { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; }
 .tpl-head b { font-size:13px; color:var(--text); font-weight:650; }
 .tpl-tag { font-size:10.5px; color:var(--muted); background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:1px 7px; white-space:nowrap; }
 .tpl-card.on .tpl-tag { color:var(--accent); border-color:color-mix(in srgb, var(--accent) 50%, var(--border)); }

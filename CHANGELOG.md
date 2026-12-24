@@ -2,6 +2,10 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 3.3.1 — 2026-12-24
+
+- **Finitions visuelles des templates de flux** : correction du dimensionnement des icônes dans *Cartes & Bus* (`.flow > svg`), branchement vertical *Maison → Suivis* dans *Flux Sankey*, ajustement des marges internes sur *Distribution HA* et *Néon Orbital*, et libellés compacts dans la galerie des réglages.
+
 ## 3.3.0 — 2026-12-24
 
 - **5 templates modulaires pour le flux en temps réel** (`display.flow_template`, socle extensible pour les futurs thèmes globaux) :

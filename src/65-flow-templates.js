@@ -130,7 +130,7 @@ function setArc(el, C, frac, offsetFrac = 0) {
 const FLOW_TPL_HA = {
   id: 'ha_energy',
   name: 'Distribution HA',
-  tag: 'Inspiré Home Assistant',
+  tag: 'Style HA',
   desc: 'Anneaux épurés, courbes fluides, jauge Maison multi-source et détail MPPT + bridage.',
   preview: () => `<svg viewBox="0 0 120 74" aria-hidden="true">
     <path d="M57,26 C57,46 52,50 31,50" fill="none" stroke="var(--gen)" stroke-width="1.6" opacity=".65"/>
@@ -149,7 +149,7 @@ const FLOW_TPL_HA = {
     const cp = ctx.compact;
     const hasB = fm.hasBattery, hasL = fm.hasLoads, hasG = fm.hasGen;
     const H = hasB ? 464 : 362;
-    const R = 50, RB = 44, RS = 38;
+    const R = 50, RB = 44, RS = 42;
     const C_HOME = (2 * Math.PI * R).toFixed(2);
     const C_BATT = (2 * Math.PI * (RB + 6)).toFixed(2);
     // Coordonnées équilibrées façon carte Distribution d'énergie HA
@@ -362,7 +362,7 @@ const FLOW_TPL_HA = {
 const FLOW_TPL_CLASSIC = {
   id: 'classic',
   name: 'Classique Deye',
-  tag: 'Étoile centrée onduleur',
+  tag: 'Étoile',
   desc: 'L’onduleur au centre, fils droits et points proportionnels style UniFi.',
   preview: () => `<svg viewBox="0 0 120 74" aria-hidden="true">
     <path d="M60,18 L60,37 M26,37 L94,37 M60,37 L60,57" fill="none" stroke="var(--grid-line)" stroke-width="2"/>
@@ -457,7 +457,7 @@ const FLOW_TPL_CLASSIC = {
 const FLOW_TPL_SANKEY = {
   id: 'sankey',
   name: 'Flux Sankey',
-  tag: 'Rubans proportionnels',
+  tag: 'Proportionnel',
   desc: 'L’épaisseur de chaque ruban suit les watts réels des sources vers les usages (y compris le bridage).',
   preview: () => `<svg viewBox="0 0 120 74" aria-hidden="true">
     <path d="M24,20 C56,20 64,26 96,26" fill="none" stroke="var(--solar)" stroke-width="11" opacity=".35"/>
@@ -509,7 +509,7 @@ const FLOW_TPL_SANKEY = {
         ${rib('pv-grid', syPv + 14, dyExp, 'var(--gen)')}
         ${rib('curt', syPv + 22, dyExp - 28, 'var(--warn)', true)}
         ${hasB ? rib('pv-batt', syPv + 8, dyBatt - 8, 'var(--solar)') + rib('batt', syBatt, dyHome + 2, 'var(--battery)') + rib('grid-batt', syGrid - 10, dyBatt + 8, 'var(--gridc)') : ''}
-        ${hasL ? rib('loads', dyHome + 22, dyLoads, 'var(--loads)') : ''}
+        ${hasL ? `<path class="wire" d="M559,${dyHome + 32} L559,${dyLoads - 32}"/><path class="dots" id="f-loads" d="M559,${dyHome + 32} L559,${dyLoads - 32}" style="stroke:var(--loads)"/>` : ''}
         ${hasG ? rib('gen', syGen, dyHome + 22, 'var(--gen)') : ''}
 
         <!-- Nœuds Sources -->
@@ -583,7 +583,7 @@ const FLOW_TPL_SANKEY = {
     if (fm.hasLoads) {
       set('v-loads', fmtW(fm.loadsW));
       set('s-loads', fm.loadsSub);
-      rib('loads', fm.homeToLoads);
+      applyDotFlow(q('#f-loads'), fm.homeToLoads);
     }
     if (fm.hasGen) {
       set('v-gen', fmtW(fm.gen));
@@ -607,7 +607,7 @@ const FLOW_TPL_SANKEY = {
 const FLOW_TPL_ORBITAL = {
   id: 'orbital',
   name: 'Néon Orbital',
-  tag: 'Cockpit & tablette',
+  tag: 'Cockpit',
   desc: 'Cadran central d’autonomie entouré de 4 cartes d’angle reliées par pistes lumineuses.',
   preview: () => `<svg viewBox="0 0 120 74" aria-hidden="true">
     <path d="M36,20 H50 Q55,20 55,25 V30 M84,20 H70 Q65,20 65,25 V30 M36,54 H50 Q55,54 55,49 V44 M84,54 H70 Q65,54 65,49 V44" fill="none" stroke="var(--grid-line)" stroke-width="1.8"/>
@@ -637,8 +637,8 @@ const FLOW_TPL_ORBITAL = {
       ${extra}
     </g>`;
 
-    const C_OUT = (2 * Math.PI * 62).toFixed(2);
-    const C_IN = (2 * Math.PI * 50).toFixed(2);
+    const C_OUT = (2 * Math.PI * 66).toFixed(2);
+    const C_IN = (2 * Math.PI * 54).toFixed(2);
     const mpptFooter = fm.activeMppts.map((m) => `<span class="fpill"><i style="background:${m.color}"></i><b>MPPT ${m.mppt}</b> <span id="v-mppt-${m.mppt}">—</span></span>`).join('');
     const extraFoot = [
       hasB && hasL ? `<span class="fpill" id="n-loads"><i style="background:var(--loads)"></i><b>Suivis</b> <span id="v-loads">—</span> · <span id="s-loads"></span></span>` : '',
@@ -664,14 +664,14 @@ const FLOW_TPL_ORBITAL = {
 
         <!-- Hub Orbital central -->
         <g transform="translate(320,178)">
-          <circle r="86" fill="url(#orbHalo)"/>
-          <circle r="62" fill="none" stroke="var(--grid-line)" stroke-width="4" opacity=".6"/>
-          <circle id="orb-pv-arc" r="62" fill="none" stroke="var(--solar)" stroke-width="4.5" stroke-linecap="round" transform="rotate(-90)" stroke-dasharray="0 ${C_OUT}"/>
-          <circle r="50" fill="var(--surface-2)" stroke="var(--grid-line)" stroke-width="4"/>
-          <circle id="orb-auto-arc" r="50" fill="none" stroke="var(--home)" stroke-width="4.5" stroke-linecap="round" transform="rotate(-90)" stroke-dasharray="0 ${C_IN}"/>
-          <text class="lbl" x="0" y="-17" text-anchor="middle">AUTONOMIE</text>
-          <text class="val orb-hub-val" id="v-orb-auto" x="0" y="10" text-anchor="middle">—</text>
-          <text class="sub" id="s-inv" x="0" y="29" text-anchor="middle">—</text>
+          <circle r="90" fill="url(#orbHalo)"/>
+          <circle r="66" fill="none" stroke="var(--grid-line)" stroke-width="4" opacity=".6"/>
+          <circle id="orb-pv-arc" r="66" fill="none" stroke="var(--solar)" stroke-width="4.5" stroke-linecap="round" transform="rotate(-90)" stroke-dasharray="0 ${C_OUT}"/>
+          <circle r="54" fill="var(--surface-2)" stroke="var(--grid-line)" stroke-width="4"/>
+          <circle id="orb-auto-arc" r="54" fill="none" stroke="var(--home)" stroke-width="4.5" stroke-linecap="round" transform="rotate(-90)" stroke-dasharray="0 ${C_IN}"/>
+          <text class="lbl orb-hub-lbl" x="0" y="-18" text-anchor="middle">AUTONOMIE</text>
+          <text class="val orb-hub-val" id="v-orb-auto" x="0" y="9" text-anchor="middle">—</text>
+          <text class="sub orb-hub-sub" id="s-inv" x="0" y="28" text-anchor="middle">—</text>
         </g>
 
         <!-- 4 cartes d'angle -->
@@ -719,8 +719,8 @@ const FLOW_TPL_ORBITAL = {
     // Hub central
     set('v-orb-auto', ok(fm.autonomyPct) ? `${nf0.format(fm.autonomyPct)} %` : '—');
     set('s-inv', fm.invSub || 'Deye');
-    setArc(q('#orb-pv-arc'), 2 * Math.PI * 62, clamp((fm.pvPct || 0) / 100, 0, 1), 0);
-    setArc(q('#orb-auto-arc'), 2 * Math.PI * 50, ok(fm.autonomyPct) ? fm.autonomyPct / 100 : 0, 0);
+    setArc(q('#orb-pv-arc'), 2 * Math.PI * 66, clamp((fm.pvPct || 0) / 100, 0, 1), 0);
+    setArc(q('#orb-auto-arc'), 2 * Math.PI * 54, ok(fm.autonomyPct) ? fm.autonomyPct / 100 : 0, 0);
 
     if (fm.hasBattery) {
       set('v-batt', ok(fm.soc) ? `${nf0.format(fm.soc)} %` : '—');
@@ -752,7 +752,7 @@ const FLOW_TPL_ORBITAL = {
 const FLOW_TPL_COMPACT = {
   id: 'compact',
   name: 'Cartes & Bus',
-  tag: 'Moderne & mobile-first',
+  tag: 'Mobile-first',
   desc: 'Barre de mix énergétique en direct, bus animé horizontal et tuiles lisibles sur tous les écrans.',
   preview: () => `<svg viewBox="0 0 120 74" aria-hidden="true">
     <rect x="8" y="8" width="104" height="7" rx="3.5" fill="var(--gridc)"/>
