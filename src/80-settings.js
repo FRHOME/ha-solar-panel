@@ -305,6 +305,14 @@ Object.assign(SolarPanel.prototype, {
     return this._fs('Cartes', cards, 'Ordre, visibilité et largeur de chaque carte (grille de 12 colonnes ; sur mobile tout passe en une colonne).') +
       this._fs('Courbe du jour — séries affichées par défaut', `<div class="grid3">${[['pv', 'Production'], ['forecast', 'Prévision'], ['load', 'Consommation'], ['import', 'Soutirage'], ['export', 'Injection']].map(([k, l]) => this._f(l, `display.series.${k}`, 'bool')).join('')}</div>`) +
       this._fs('Historique', `<div class="grid2">${this._f('Période par défaut', 'display.history_period', 'select', { opts: [['day', 'Jour'], ['week', 'Semaine'], ['month', 'Mois'], ['year', 'Année']] })}</div>`) +
+      this._fs('Schéma de flux temps réel', `<div class="tpl-grid" role="radiogroup" aria-label="Style du flux en temps réel">${FLOW_TEMPLATES.map((t) => {
+        const cur = getFlowTemplate(D.display.flow_template).id === t.id;
+        return `<button type="button" class="tpl-card${cur ? ' on' : ''}" data-sa="pick-flow-tpl" data-tpl="${esc(t.id)}" role="radio" aria-checked="${cur}">
+          <div class="tpl-prev">${t.preview()}</div>
+          <div class="tpl-head"><b>${esc(t.name)}</b><span class="tpl-tag">${esc(t.tag)}</span></div>
+          <div class="tpl-desc">${esc(t.desc)}</div>
+        </button>`;
+      }).join('')}</div>`, 'Choisis le design du schéma de flux temps réel. Chaque style s’adapte automatiquement à ta configuration (batterie, MPPT, consommateurs suivis, bridage zéro-export) et à tes couleurs.') +
       this._fs('Flux et couleurs', `<div class="grid2">${this._f('Animation du flux', 'display.flow_animation', 'select', { opts: [['auto', 'Automatique (suit « réduire les animations » du système)'], ['always', 'Toujours animée'], ['off', 'Points fixes']] })}</div>
         <div class="grid3" style="margin-top:10px">${[['solar', 'Solaire', '#c98500'], ['grid', 'Réseau', '#3a86e0'], ['home', 'Maison', '#2fa35e'], ['battery', 'Batterie', '#d6508a']].map(([k, l, d]) => {
           const v = getPath(this._draft, `display.colors.${k}`);
@@ -412,6 +420,7 @@ Object.assign(SolarPanel.prototype, {
       D.install.layout = Array.from({ length: R * C }, (_, k) => Math.min(n - 1, Math.floor((Math.floor(k / C) * n) / R)));
       return this._sRender();
     }
+    if (a === 'pick-flow-tpl') { D.display.flow_template = getFlowTemplate(t.dataset.tpl).id; return this._sRender(); }
     if (a === 'reset-colors') { D.display.colors = { solar: '', grid: '', home: '', battery: '' }; return this._sRender(); }
     if (a === 'reset-deye') { Object.assign(D.install, DEYE_INSTALL); return this._sRender(); }
     if (a === 'card-up' || a === 'card-down') {

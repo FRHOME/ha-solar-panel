@@ -247,6 +247,7 @@ const DEFAULT_CONFIG = {
     order: ['flow', 'kpis', 'day', 'roof', 'battery', 'alerts', 'history', 'forecast', 'balance', 'loads', 'controls', 'sensors'],
     series: { pv: true, forecast: true, load: true, import: false, export: false, strings: false },
     history_period: 'week',
+    flow_template: 'ha_energy',      // ha_energy | classic | sankey | orbital | compact
     flow_animation: 'auto',          // auto (suit le réglage « réduire les animations » du système), always, off
     colors: { solar: '', grid: '', home: '', battery: '' }, // vide = couleur du thème
     show_advanced_controls: false,
@@ -276,6 +277,7 @@ function normalizeConfig(cfg) {
   for (const k of Object.keys(CARDS)) if (!c.display.cards[k]) c.display.cards[k] = { show: true, size: 's' };
   c.display.order = [...new Set([...(c.display.order || []).filter((k) => CARDS[k]), ...Object.keys(CARDS)])];
   for (const k of ['custom_controls', 'extra_sensors', 'loads']) if (!Array.isArray(c[k])) c[k] = [];
+  if (typeof FLOW_TEMPLATE_MAP !== 'undefined' && !FLOW_TEMPLATE_MAP[c.display.flow_template]) c.display.flow_template = DEFAULT_CONFIG.display.flow_template;
   return c;
 }
 

@@ -2,6 +2,16 @@
 
 Format : une section par version (`## x.y.z — AAAA-MM-JJ`), la plus récente en haut.
 
+## 3.3.0 — 2026-12-24
+
+- **5 templates modulaires pour le flux en temps réel** (`display.flow_template`, socle extensible pour les futurs thèmes globaux) :
+  - **Distribution HA** (nouveau défaut) : inspiré de la carte Énergie native de Home Assistant avec anneaux circulaires, courbes organiques animées, jauge Maison multi-source (solaire / batterie / réseau), valeurs W + kWh du jour, détail live par MPPT et badge bridage zéro-export.
+  - **Classique Deye** : schéma historique en étoile centré sur l'onduleur.
+  - **Flux Sankey** : rubans proportionnels des sources vers les usages, incluant un ruban hachuré de surplus bridé.
+  - **Néon Orbital** : cadran central d'autonomie et 4 cartes d'angle reliées par bus orthogonaux, pensé pour tablette murale.
+  - **Cartes & Bus** : barre de mix en direct, bus SVG horizontal et tuiles modernes mobile-first.
+- **Sélecteur visuel dans Réglages → Affichage** : galerie cliquable des 5 styles avec miniatures vectorielles, mise à jour sans reconstruction DOM inutile (animations stables) et compatibilité complète avec les thèmes clair/sombre, couleurs personnalisées et « réduire les animations ».
+
 ## 3.2.3 — 2026-12-22
 
 - **Passage de minuit** : une journée consultée avant sa fin est relue une fois terminée. « Hier » ne garde plus des totaux incomplets quand la page reste ouverte (tablette murale).

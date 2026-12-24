@@ -287,95 +287,15 @@ class SolarPanel extends HTMLElement {
   /* ------------------------------ Flux ------------------------------- */
   renderFlow(s) {
     const el = this.$('#cb-flow');
-    const hasLoads = s.loads.length > 0;
-    const hasGen = this.model.has('gen_power') && (Math.abs(s.gen || 0) > 5 || this.model.b('gen_connected'));
-    const cp = this._root.classList.contains('compact');
-    const lay = `${s.hasBattery}|${hasLoads}|${hasGen}|${cp}`;
+    const tpl = getFlowTemplate(this.cfg.display.flow_template);
+    const ctx = { compact: this._root.classList.contains('compact'), cfg: this.cfg };
+    const fm = computeFlowModel(s, this.model, this.cfg);
+    const lay = `${tpl.id}|${tpl.layoutKey(ctx, fm)}`;
     if (this._sig.flowLayout !== lay) {
       this._sig.flowLayout = lay;
-      const node = (id, x, y, ic, color, label, align) => {
-        const tx = align === 'right' ? 56 : align === 'left' ? -56 : 0;
-        const ty = align === 'below' ? (cp ? 84 : 72) : align === 'above' ? (cp ? -70 : -62) : -6;
-        const lg = cp ? 27 : 20, sg = cp ? 22 : 17;
-        const anchor = align === 'right' ? 'start' : align === 'left' ? 'end' : 'middle';
-        return `<g class="node" id="n-${id}" transform="translate(${x},${y})">
-          ${id === 'batt' ? `<circle r="43" fill="none" stroke="var(--grid-line)" stroke-width="4"/><circle id="socRing" r="43" fill="none" stroke="var(--battery)" stroke-width="4" stroke-linecap="round" transform="rotate(-90)" stroke-dasharray="0 999"/>` : ''}
-          <circle class="bg" r="36" style="stroke:${color}"/>
-          <g class="ico" style="stroke:${color}" transform="scale(1.35)">${ICON[ic]}</g>
-          <text class="lbl" x="${tx}" y="${ty - lg}" text-anchor="${anchor}">${label}</text>
-          <text class="val" id="v-${id}" x="${tx}" y="${ty}" text-anchor="${anchor}">—</text>
-          <text class="sub" id="s-${id}" x="${tx}" y="${ty + sg}" text-anchor="${anchor}"></text>
-        </g>`;
-      };
-      const wire = (id, d, color) => `<path class="wire" d="${d}"/><path class="dots" id="f-${id}" d="${d}" style="stroke:${color}"/>`;
-      const H = s.hasBattery || hasLoads || hasGen ? (cp ? 490 : 470) : 330;
-      el.innerHTML = `<h2>Flux en temps réel</h2><div class="flow"><svg viewBox="0 0 640 ${H}" role="img" aria-label="Flux d'énergie">
-        ${wire('pv', 'M320,98 L320,183', 'var(--solar)')}
-        ${wire('grid', 'M136,215 L288,215', 'var(--gridc)')}
-        ${wire('home', 'M352,215 L504,215', 'var(--home)')}
-        ${s.hasBattery ? wire('batt', 'M320,247 L320,323', 'var(--battery)') : ''}
-        ${hasLoads ? wire('loads', 'M540,251 L540,334', 'var(--loads)') : ''}
-        ${hasGen ? wire('gen', 'M128,348 L292,236', 'var(--gen)') : ''}
-        ${node('pv', 320, 60, 'sun', 'var(--solar)', 'Solaire', 'right')}
-        ${node('grid', 100, 215, 'grid', 'var(--gridc)', 'Réseau', 'below')}
-        ${node('home', 540, 215, 'home', 'var(--home)', 'Maison', 'above')}
-        ${s.hasBattery ? node('batt', 320, 366, 'battery', 'var(--battery)', 'Batterie', 'right') : ''}
-        ${hasLoads ? node('loads', 540, 370, 'heater', 'var(--loads)', cp ? 'Suivis' : 'Consommateurs suivis', 'below') : ''}
-        ${hasGen ? node('gen', 100, 370, 'gen', 'var(--gen)', 'Port GEN', 'below') : ''}
-        <g class="node" transform="translate(320,215)">
-          <circle class="bg" r="30" style="stroke:var(--text-2)"/>
-          <g class="ico" style="stroke:var(--text-2)" transform="scale(1.1)">${ICON.inverter}</g>
-          <text class="sub" x="-42" y="-30" text-anchor="end">Onduleur</text>
-          <text class="sub" id="s-inv" x="-42" y="-14" text-anchor="end"></text>
-        </g>
-      </svg></div>`;
+      el.innerHTML = `<h2>Flux en temps réel</h2>${tpl.build(ctx, fm)}`;
     }
-    const set = (id, txt) => { const e = this.$('#' + id); if (e && e.textContent !== txt) e.textContent = txt; };
-    const flow = (id, w, rev = false) => {
-      const e = this.$('#f-' + id); if (!e) return;
-      const a = Math.abs(w || 0);
-      e.classList.toggle('on', a > 15);
-      e.classList.toggle('rev', rev);
-      // Comme la topologie UniFi : plus la puissance est forte, plus les points sont gros et rapides.
-      const r = Math.sqrt(clamp(a, 0, FLOW_REF_W) / FLOW_REF_W);
-      const sw = (3.5 + 7 * r).toFixed(1);
-      if (e.style.strokeWidth !== sw) e.style.strokeWidth = sw;
-      const dur = 20 / (14 + 186 * r);                 // 20 unités par période, de 14 à 200 unités/s
-      const cur = parseFloat(e.style.animationDuration) || 0;
-      if (!cur || Math.abs(cur - dur) / dur > 0.08) e.style.animationDuration = `${dur.toFixed(3)}s`;
-    };
-    const I = this.cfg.install;
-    set('v-pv', fmtW(s.pv));
-    const curtTxt = s.curtailed ? `Bridé${ok(s.surplusEst) && s.surplusEst > 30 ? ` (+${fmtW(s.surplusEst)} dispo)` : ''} · ` : '';
-    set('s-pv', ok(s.pv) ? `${curtTxt}${nf0.format((s.pv / (s.kwc * 1000 || 1)) * 100)} % de ${nf1.format(s.kwc)} kWc${ok(s.fc.now) && !this._root.classList.contains('compact') ? ` · prévu ${fmtW(s.fc.now)}` : ''}` : this.model.ref('pv_power') ? 'indisponible' : 'non configuré');
-    flow('pv', s.pv);
-    const gImp = (s.grid || 0) > 0;
-    set('v-grid', s.gridConnected === false ? 'Coupé' : ok(s.grid) ? fmtW(Math.abs(s.grid)) : '—');
-    set('s-grid', s.gridConnected === false ? 'Fonctionnement en secours' : !ok(s.grid) ? (this.model.ref(this.model.gridKey()) ? 'indisponible' : 'non configuré') : Math.abs(s.grid) < 15 ? 'Aucun échange' : gImp ? 'Soutirage' : 'Injection');
-    this.$('#n-grid')?.classList.toggle('alert', s.gridConnected === false);
-    flow('grid', s.grid, !gImp);
-    set('v-home', fmtW(s.load));
-    const share = ok(s.load) && s.load > 0 ? clamp(((s.load - Math.max(0, s.grid || 0)) / s.load) * 100, 0, 100) : null;
-    set('s-home', ok(share) ? `${nf0.format(share)} % sans réseau${s.derived.load ? ' (calculé)' : ''}` : '');
-    flow('home', s.load);
-    if (s.hasBattery) {
-      set('v-batt', ok(s.soc) ? `${nf0.format(s.soc)} %` : '—');
-      const b = s.battery || 0;
-      set('s-batt', Math.abs(b) < 20 ? 'Au repos' : b > 0 ? `Décharge ${fmtW(b)}` : `Charge ${fmtW(-b)}`);
-      flow('batt', b, b > 0);
-      const ring = this.$('#socRing');
-      if (ring && ok(s.soc)) ring.setAttribute('stroke-dasharray', `${((s.soc / 100) * 270.2).toFixed(1)} 999`);
-    }
-    if (hasLoads) {
-      const lw = sum(s.loads.map((l) => l.w));
-      const on = s.loads.filter((l) => l.on || (l.w || 0) > 20);
-      set('v-loads', fmtW(lw));
-      set('s-loads', on.length ? on.map((l) => l.name.replace(/^Chauffe-eau\s*/i, 'CE ')).slice(0, 2).join(' · ') : 'À l’arrêt');
-      flow('loads', lw);
-    }
-    if (hasGen) { set('v-gen', fmtW(s.gen)); set('s-gen', this.model.ctlSt('io_mode')?.state || ''); flow('gen', s.gen); }
-    const tmax = Math.max(s.invTempAC ?? -99, s.invTempDC ?? -99);
-    set('s-inv', [s.state, tmax > -99 ? `${nf0.format(tmax)} °C` : null].filter(Boolean).join(' · '));
+    tpl.update(el, ctx, fm);
   }
 
   /* ------------------------------ KPI -------------------------------- */

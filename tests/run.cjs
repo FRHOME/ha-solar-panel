@@ -40,8 +40,22 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     check(await sp.locator('#card-flow svg').count() === 1, 'démo : carte flux rendue');
     check(!/—/.test(await sp.locator('#v-pv').textContent()), 'démo : puissance PV affichée');
     check(await sp.locator('#dayChart path').count() > 3, 'démo : courbe du jour tracée');
-    // Flux : points proportionnels à la puissance, couleurs, animation réduite
+    // Flux : 5 templates sélectionnables (Distribution HA par défaut + Classique + Sankey + Orbital + Cartes & Bus)
     {
+      // 1. Défaut : Distribution HA (anneaux, courbes, jauge Maison multi-source, puces MPPT)
+      const haChk = await page.evaluate(() => {
+        const p = document.querySelector('solar-panel'), R = p.shadowRoot;
+        const tpl = R.querySelector('#cb-flow .flow')?.dataset.flowTpl;
+        const pvArc = R.querySelector('#ring-hm-solar')?.getAttribute('stroke-dasharray') || '';
+        const grArc = R.querySelector('#ring-hm-grid')?.getAttribute('stroke-dasharray') || '';
+        const mppts = R.querySelectorAll('#ha-mppts .fpill').length;
+        return { tpl, pvArc, grArc, mppts };
+      });
+      check(haChk.tpl === 'ha_energy' && haChk.mppts >= 2 && !haChk.pvArc.startsWith('0 '), `flux : Distribution HA par défaut avec anneau multi-source et ${haChk.mppts} MPPT`);
+
+      // 2. Classique : points proportionnels à la puissance, couleurs, animation réduite
+      await page.evaluate(() => { const p = document.querySelector('solar-panel'); p.cfg.display.flow_template = 'classic'; p._sig = {}; p._render(); });
+      await page.waitForTimeout(150);
       const fl = await page.evaluate(() => {
         const p = document.querySelector('solar-panel'), R = p.shadowRoot;
         const g = (id) => { const e = R.querySelector('#f-' + id), c = getComputedStyle(e); return { w: parseFloat(c.strokeWidth), d: parseFloat(c.animationDuration), col: c.stroke }; };
@@ -50,9 +64,31 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       const big = fl.home.w > fl.grid.w ? ['home', 'grid'] : ['grid', 'home'];
       check(fl[big[0]].w > fl[big[1]].w && fl[big[0]].d < fl[big[1]].d, `flux : plus de puissance = points plus gros et plus rapides (${fl.home.w}/${fl.home.d}s vs ${fl.grid.w}/${fl.grid.d}s)`);
       check(/rgb\((47, 163, 94|33, 138, 74)\)/.test(fl.home.col) && /rgb\((58, 134, 224|42, 114, 204)\)/.test(fl.grid.col), `flux : maison verte, réseau bleu (${fl.home.col} / ${fl.grid.col})`);
+
+      // 3. Tous les 5 templates rendus sans erreur + captures
+      for (const tid of ['ha_energy', 'classic', 'sankey', 'orbital', 'compact']) {
+        const res = await page.evaluate((id) => {
+          const p = document.querySelector('solar-panel'), R = p.shadowRoot;
+          p.cfg.display.flow_template = id; p._sig = {}; p._render();
+          const box = R.querySelector('#cb-flow .flow');
+          return {
+            tpl: box?.dataset.flowTpl,
+            pv: R.querySelector('#v-pv')?.textContent?.trim(),
+            home: R.querySelector('#v-home')?.textContent?.trim(),
+            grid: R.querySelector('#v-grid')?.textContent?.trim(),
+            svg: R.querySelectorAll('#cb-flow svg').length,
+          };
+        }, tid);
+        check(res.tpl === tid && res.svg >= 1 && res.pv && !/^—$/.test(res.pv) && res.home && res.grid, `flux template « ${tid} » : rendu complet (${res.pv} / ${res.home})`);
+        await sp.locator('#card-flow').screenshot({ path: path.join(OUT, `flow-${tid}.png`) });
+      }
+      // Retour au template par défaut (ha_energy)
+      await page.evaluate(() => { const p = document.querySelector('solar-panel'); p.cfg.display.flow_template = 'ha_energy'; p._sig = {}; p._render(); });
+
+      // 4. Réduire les animations (respecté sur tous les templates)
       const rp = await browser.newPage({ viewport: { width: 1200, height: 900 }, reducedMotion: 'reduce' });
       await rp.goto(`${base}/tests/pages/demo.html`); await rp.waitForTimeout(2000);
-      const rm = await rp.evaluate(() => { const p = document.querySelector('solar-panel'); p.cfg.general.theme = 'light'; p._applyTheme(); const c = getComputedStyle(p.shadowRoot.querySelector('#f-home')); return [c.strokeDasharray, c.animationName]; });
+      const rm = await rp.evaluate(() => { const p = document.querySelector('solar-panel'); p.cfg.general.theme = 'light'; p._applyTheme(); const c = getComputedStyle(p.shadowRoot.querySelector('#f-pv')); return [c.strokeDasharray, c.animationName]; });
       check(/19\.9/.test(rm[0]) && rm[1] === 'none', `flux : « réduire les animations » garde des points (fixes) au lieu d’un trait plein (${rm.join(' / ')})`);
       await rp.close();
     }
@@ -342,6 +378,14 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       await page.waitForTimeout(120);
       check((await sp.locator('.dlg-main').innerHTML()).length > 200, `config : onglet « ${t} »`);
     }
+    await sp.locator('button[data-sa="tab"][data-t="display"]').click();
+    await page.waitForTimeout(150);
+    check(await sp.locator('.tpl-card').count() === 5, 'config affichage : 5 templates de flux proposés');
+    await sp.locator('.tpl-card[data-tpl="orbital"]').click();
+    await page.waitForTimeout(120);
+    check(await sp.locator('.tpl-card[data-tpl="orbital"].on').count() === 1, 'config affichage : sélection visuelle du template');
+    await page.screenshot({ path: path.join(OUT, 'settings-display.png') });
+    await sp.locator('.tpl-card[data-tpl="ha_energy"]').click();
     await sp.locator('button[data-sa="tab"][data-t="install"]').click();
     await page.screenshot({ path: path.join(OUT, 'settings-install.png') });
     await sp.locator('button[data-sa="save"]').click();
